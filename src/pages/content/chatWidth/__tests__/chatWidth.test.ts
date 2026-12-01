@@ -49,6 +49,25 @@ describe('chatWidth', () => {
     window.dispatchEvent(event);
   });
 
+  it('projects persisted pixels and a missing switch without writing on startup or sync updates', async () => {
+    vi.mocked(chrome.storage.sync.get).mockImplementation(((_keys, callback) =>
+      callback({ gptChatWidth: 960 })) as typeof chrome.storage.sync.get);
+    const { startChatWidthAdjuster } = await import('../index');
+    startChatWidthAdjuster();
+    const sheet = () => document.getElementById('gpt-voyager-chat-width')?.textContent;
+    expect(sheet()).toContain('* 0.8)');
+    expect(chrome.storage.sync.set).not.toHaveBeenCalled();
+    storageChangeListeners[0]({ gptChatWidth: { newValue: 1080 } }, 'sync');
+    expect(sheet()).toContain('* 0.9)');
+    storageChangeListeners[0]({ gvChatWidthEnabled: { newValue: false } }, 'sync');
+    expect(sheet()).toBeUndefined();
+    storageChangeListeners[0]({ gvChatWidthEnabled: { oldValue: false } }, 'sync');
+    expect(sheet()).toContain('* 0.9)');
+    storageChangeListeners[0]({ gptChatWidth: { newValue: 70 } }, 'sync');
+    expect(sheet()).toBeUndefined();
+    expect(chrome.storage.sync.set).not.toHaveBeenCalled();
+  });
+
   it('sizes the transcript and composer hosts relative to the thread pane', async () => {
     const { startChatWidthAdjuster } = await import('../index');
     startChatWidthAdjuster();
@@ -60,6 +79,22 @@ describe('chatWidth', () => {
     expect(css.match(HOST_RULE)?.[1]).toContain(
       '--thread-content-responsive-max-width: calc((100cqi - 0px) * 0.85)',
     );
+  });
+
+  it('uses the active scroller and retains a new slider choice when the startup read arrives later', async () => {
+    document.body.innerHTML = '<main data-app-shell-active-page="false"><div class="thread-scroll-container"></div></main><main data-app-shell-active-page="true"><div class="thread-scroll-container"></div></main>';
+    const active = document.querySelectorAll('.thread-scroll-container')[1];
+    Object.defineProperties(active, { offsetWidth: {value: 1225}, clientWidth: {value: 1212} });
+    let deliver!: (snapshot: Record<string, unknown>) => void;
+    vi.mocked(chrome.storage.sync.get).mockImplementation(((_keys: unknown, callback: typeof deliver) => {
+      deliver = callback;
+    }) as typeof chrome.storage.sync.get);
+    const { startChatWidthAdjuster } = await import('../index');
+    startChatWidthAdjuster();
+    storageChangeListeners[0]({ [STORAGE_KEY]: {newValue: 91} }, 'sync');
+    deliver({ [STORAGE_KEY]: 960, gvChatWidthEnabled: true });
+    expect(getInjectedStyle().textContent).toContain('calc((100cqi - 13px) * 0.91)');
+    expect(chrome.storage.sync.set).not.toHaveBeenCalledWith({ [STORAGE_KEY]: 80 });
   });
 
   it('follows the slider', async () => {

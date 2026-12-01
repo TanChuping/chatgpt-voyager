@@ -143,3 +143,29 @@ describe('live export snapshot reconciliation', () => {
     expect(result.changed).toHaveLength(5);
   });
 });
+
+it('merges a large mounted window with linear ID lookups and keeps API-only rows in place', () => {
+  const cached = conversation(1800);
+  let reads = 0;
+  cached.messages.forEach(item => {
+    const id = item.messageId;
+    Object.defineProperty(item, 'messageId', {get: () => {reads++; return id;}});
+  });
+  const mounted = cached.messages.slice(1300, 1700).map((m,index) => ({
+    message:{...m}, order:index, host:document.createElement('div')
+  }));
+  mounted.splice(10,0,{message:message('insert','user','extra'),order:9.5,host:document.createElement('div')});
+  reads=0;
+  const merged = mergeLiveConversationMessages(cached, mounted);
+  expect(merged.messages.slice(1309, 1312).map(m => m.messageId)).toEqual(['m1310','insert','m1311']);
+  expect(reads).toBeLessThan(12_000);
+});
+
+it('retains the Markdown structure of a DOM-only newly mounted assistant response', () => {
+  document.body.innerHTML='<main><div data-message-author-role="assistant" data-message-id="new"><div data-message-content><p>Read <a href="https://example.com/doc">manual</a>.</p><pre><code class="language-ts">a\n\n\nb</code></pre><span data-math-source="x^2">x²</span></div></div></main>';
+  const [live]=collectLiveConversationMessages();
+  expect(live.message.text).toContain('[manual](https://example.com/doc)');
+  expect(live.message.text).toContain('```ts\na\n\n\nb\n```');
+  expect(live.message.text).toContain('$x^2$');
+  document.body.replaceChildren();
+});

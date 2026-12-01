@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { sortConversationsByPriority } from '../conversationSort';
+import { visibleConversationRows, sortConversationsByPriority } from '../conversationSort';
 import type { ConversationReference } from '../types';
 
 function createConversation(
@@ -96,4 +96,11 @@ describe('sortConversationsByPriority', () => {
       'with-index',
     ]);
   });
+});
+
+it('derives display rows without deleting historical duplicate metadata', () => {
+  const rows = [{ conversationId: 'old', note: 1 }, { conversationId: 'old', note: 2 }];
+  const shown = visibleConversationRows(rows as unknown as Parameters<typeof visibleConversationRows>[0]);
+  expect(shown).toEqual([rows[0]]);
+  expect(rows).toHaveLength(2);
 });

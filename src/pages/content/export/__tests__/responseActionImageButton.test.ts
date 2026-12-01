@@ -1,5 +1,7 @@
+// @vitest-environment-options {"url":"https://chatgpt.com/"}
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createBusinessDemandRouter } from '../../bootstrap/demand';
 import { buildResponseImageTurnForTrigger } from '../index';
 import { injectResponseActionCopyImageButtons } from '../responseActionImageButton';
 
@@ -96,10 +98,9 @@ function createNestedAssistantActionBar(): HTMLElement {
   return buttons;
 }
 
+afterEach(() => document.body.replaceChildren());
+
 describe('responseActionImageButton', () => {
-  afterEach(() => {
-    document.body.innerHTML = '';
-  });
 
   it('injects copy-image button between native copy and more buttons', () => {
     const bar = createAssistantActionBar();
@@ -161,35 +162,8 @@ describe('responseActionImageButton', () => {
     expect(second[0]).toBe(first[0]);
     expect(second[0].getAttribute('aria-label')).toBe('复制回复为图片');
     expect(second[0].title).toBe('复制回复为图片');
-  });
-
-  it('does not duplicate click handlers after repeated reinjection', () => {
-    createAssistantActionBar();
-    const onClick = vi.fn();
-
-    injectResponseActionCopyImageButtons(document, {
-      label: 'Copy response as image',
-      tooltip: 'Copy response as image',
-      onClick,
-    });
-    const second = injectResponseActionCopyImageButtons(document, {
-      label: 'Copy response as image',
-      tooltip: 'Copy response as image',
-      onClick,
-    });
-    const third = injectResponseActionCopyImageButtons(document, {
-      label: 'Copy response as image',
-      tooltip: 'Copy response as image',
-      onClick,
-    });
-
-    expect(second).toHaveLength(1);
-    expect(third).toHaveLength(1);
-    const button = document.querySelector('[data-test-id="gv-copy-image-button"]');
-    expect(button).toBeTruthy();
-
-    (button as HTMLButtonElement).click();
-    expect(onClick).toHaveBeenCalledTimes(1);
+    second[0].click();
+    expect(onClick).toHaveBeenCalledOnce();
   });
 
   it('does not inject when action row has no more-options button', () => {
@@ -256,4 +230,29 @@ describe('responseActionImageButton', () => {
     expect(turn?.assistant).toBe('Current reply body');
     expect(turn?.assistantElement?.getAttribute('data-testid')).toBe('assistant-message-content');
   });
+});
+
+it('recognizes the active native assistant toolbar before the DOM shim, leaving card and user controls alone', () => {
+  const turn = (name: string) => `<div data-turn-key="${name}">
+    <div data-chatgpt-search-unit-key="a:user"><div data-user-message-bubble><button aria-label="复制消息"></button></div></div>
+    <div data-chatgpt-search-unit-key="b:assistant"><div data-markdown-text-style="assistant-message">${name} answer
+      <button aria-label="复制"><svg><use href="#codex-icon-square-on-square-light-20"></use></svg></button></div></div>
+    <div class="actions"><span><button aria-label="复制"><svg></svg></button></span><span><button aria-label="反馈"><svg>
+      <use href="#codex-icon-thumb-up-thumb-down-light-16"></use></svg></button></span></div></div>`;
+  document.body.innerHTML = `<main data-app-shell-active-page="false">${turn('old')}</main>
+    <main data-app-shell-active-page="true">${turn('new')}</main>`;
+  const report = vi.fn();
+  const router = createBusinessDemandRouter(report);
+  try {
+    router.start();
+    expect(report).toHaveBeenCalledWith('response-action');
+    const options = { label: '复制为图片', tooltip: '复制为图片', onClick: vi.fn() };
+    const [image] = injectResponseActionCopyImageButtons(document, options);
+    expect(image.closest('main')?.getAttribute('data-app-shell-active-page')).toBe('true');
+    expect(image.closest('.actions')).toBeTruthy();
+    expect(buildResponseImageTurnForTrigger(image)?.assistantElement).toBe(document.querySelector('[data-app-shell-active-page="true"] [data-markdown-text-style]'));
+    expect(injectResponseActionCopyImageButtons(document, options)).toEqual([image]);
+    expect(document.querySelectorAll('[data-gv-copy-image-button]')).toHaveLength(1);
+    expect(document.querySelector('[data-chatgpt-search-unit-key] [data-gv-copy-image-button]')).toBeNull();
+  } finally { router.stop(); }
 });

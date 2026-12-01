@@ -2,6 +2,7 @@ import { getConversationCaptureService } from '@/features/conversationApi/Conver
 import type { LinearConversation } from '@/features/conversationApi/types';
 import {
   collectLiveConversationMessages,
+  hasConflictingLiveAnswer,
   mergeLiveConversationMessages,
   rebuildConversationFromLive,
   reconcileExportTail,
@@ -37,6 +38,13 @@ export async function prepareWholeConversationExport(
   };
   let live = collectLiveConversationMessages();
   options.onStage?.('checking', live.length);
+  const conflicts = (mounted: typeof live) => hasConflictingLiveAnswer(capture.getCapturedLinear(convId), mounted);
+  if (conflicts(live)) {
+    await requestFullConversationCapture(convId);
+    ensureCurrent();
+    live = collectLiveConversationMessages();
+    if (conflicts(live)) throw new Error('Unable to verify the selected answer branch.');
+  }
   const isPaginated = () =>
     capture.hasPagedCapture(convId) ||
     Boolean(
@@ -45,13 +53,14 @@ export async function prepareWholeConversationExport(
 
   const reconcileCompleteCapture = (mounted: typeof live): LinearConversation | null => {
     if (!capture.isComplete(convId)) return null;
+    if (conflicts(mounted)) throw new Error('Unable to verify the selected answer branch.');
     const cached = capture.getLatest(convId);
     if (!cached || cached.messages.length === 0) return null;
     const reconciliation = reconcileExportTail(cached, mounted);
     if (reconciliation.kind === 'fresh') return cached;
     if (reconciliation.kind !== 'incremental') return null;
     options.onStage?.('incremental', reconciliation.changed.length);
-    return capture.updateLatest(convId, mergeLiveConversationMessages(cached, mounted));
+    return capture.updateLatest(convId, mergeLiveConversationMessages(cached, mounted, capture.getCapturedLinear(convId)));
   };
 
   if (!isPaginated() && capture.isComplete(convId)) {

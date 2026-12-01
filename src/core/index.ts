@@ -5,7 +5,6 @@
 
 // Types
 export * from './types/common';
-export * from './types/timeline';
 export * from './types/folder';
 
 // Errors
@@ -18,9 +17,5 @@ export * from './services/DOMService';
 
 // Utils
 export * from './utils/hash';
-export * from './utils/text';
-export * from './utils/selectors';
-export * from './utils/array';
-export * from './utils/async';
 export * from './utils/version';
 export * from './utils/concurrency';

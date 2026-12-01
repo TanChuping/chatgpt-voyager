@@ -9,6 +9,7 @@ import {
   applyTimelinePrivateStorageChange,
 } from '@/pages/content/timeline/timelinePrivateStorage';
 
+import { type LocalTransferDetailedDiff, analyzeLocalTransferDiff } from './diff';
 import { mergeLocalSections } from './merge';
 import {
   type ImportCounts,
@@ -54,6 +55,7 @@ interface StorageSnapshot {
 
 export interface LocalImportPreview {
   sections: Partial<Record<LocalSection, ImportCounts>>;
+  diff?: LocalTransferDetailedDiff;
 }
 
 const prepared = new WeakMap<
@@ -185,12 +187,18 @@ export async function exportLocalBackup(): Promise<LocalBackup> {
   return makeBackup(decodeSnapshot(await readStorage(), true));
 }
 
-export async function previewLocalImport(input: unknown): Promise<LocalImportPreview> {
+export async function previewLocalImport(
+  input: unknown,
+  options: { includeDiff?: boolean } = {},
+): Promise<LocalImportPreview> {
   const backup = parseLocalBackup(input);
   const included = LOCAL_SECTIONS.filter((key) => key in backup.sections);
   const snapshot = await readStorage(included);
   const local = decodeSnapshot(snapshot);
-  const preview = { sections: mergeLocalSections(local, backup.sections).sections };
+  const preview: LocalImportPreview = {
+    sections: mergeLocalSections(local, backup.sections).sections,
+    ...(options.includeDiff ? { diff: analyzeLocalTransferDiff(local, backup.sections) } : {}),
+  };
   prepared.set(preview, { backup, snapshot });
   return preview;
 }
@@ -413,7 +421,11 @@ async function updateStorage(
 export async function applyLocalImport(
   preview: LocalImportPreview,
   mode: 'merge' | 'replace',
-  options: { sections?: LocalSection[]; saveBackup?: (backup: LocalBackup) => Promise<void> } = {},
+  options: {
+    sections?: LocalSection[];
+    saveBackup?: (backup: LocalBackup) => Promise<void>;
+    requireBackup?: boolean;
+  } = {},
 ): Promise<void> {
   const plan = prepared.get(preview);
   if (!plan || (mode !== 'merge' && mode !== 'replace')) throw new LocalTransferError('invalid');
@@ -425,6 +437,8 @@ export async function applyLocalImport(
   ) {
     throw new LocalTransferError('invalid');
   }
+  const mustVerifyBackup = mode === 'replace' || options.requireBackup === true;
+  if (mustVerifyBackup && !options.saveBackup) throw new LocalTransferError('backup');
   if (applying) throw new LocalTransferError('changed');
   applying = true;
   try {
@@ -439,15 +453,9 @@ export async function applyLocalImport(
         ? mergeLocalSections(original, backup.sections).merged
         : { ...original, ...backup.sections };
     const writes = buildWrites(before, original, next, selected);
-    if (!writes.host.size && !Object.keys(writes.ext).length) {
-      prepared.delete(preview);
-      return;
-    }
-
-    if (mode === 'replace') {
-      if (!options.saveBackup) throw new LocalTransferError('backup');
+    if (mustVerifyBackup) {
       try {
-        await options.saveBackup(await exportLocalBackup());
+        await options.saveBackup!(await exportLocalBackup());
       } catch (error) {
         if (error instanceof Error && error.message === 'changed') {
           throw new LocalTransferError('changed', error);
@@ -457,6 +465,10 @@ export async function applyLocalImport(
       if (canonicalJson(before) !== canonicalJson(await readStorage(selected))) {
         throw new LocalTransferError('changed');
       }
+    }
+    if (!writes.host.size && !Object.keys(writes.ext).length) {
+      prepared.delete(preview);
+      return;
     }
     await updateStorage(before, writes, selected);
     prepared.delete(preview);

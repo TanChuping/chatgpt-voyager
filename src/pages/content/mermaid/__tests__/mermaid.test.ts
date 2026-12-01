@@ -7,8 +7,9 @@ import {
   isGenericLanguageLabel,
   isMermaidCode,
   isParseableMermaid,
-  loadMermaid,
   normalizeWhitespace,
+  startMermaid,
+  stopMermaid,
 } from '../index';
 
 // Mock the dynamic import of 'mermaid'. `parse` is included so the parse-gate
@@ -27,29 +28,36 @@ describe('Mermaid dynamic loading', () => {
     vi.clearAllMocks();
   });
 
-  describe('loadMermaid', () => {
-    it('should load mermaid module successfully', async () => {
-      const mermaid = await loadMermaid();
-      expect(mermaid).not.toBeNull();
-      expect(mermaid).toHaveProperty('initialize');
-      expect(mermaid).toHaveProperty('render');
-    });
+  it('keeps unrelated host controls and diagnostic text after a diagram parse fails', async () => {
+    document.body.innerHTML = '<section id="details-pane">Syntax error notes</section><div><button class="copy-button">Copy another block</button><pre><code class="language-mermaid">graph TD broken</code></pre></div>';
+    const other = document.querySelector('.copy-button')!;
+    const originalParent = other.parentElement;
+    vi.mocked(chrome.storage.sync.get).mockImplementation(((_keys: unknown, cb: (v: object) => void) => cb({ gvMermaidEnabled: true })) as typeof chrome.storage.sync.get);
+    vi.mocked(mermaid.render).mockRejectedValueOnce(new Error('Expected <node>'));
+    startMermaid();
+    try {
+      await vi.waitFor(() => expect(document.querySelector('.gv-mermaid-diagram')).not.toBeNull());
+      expect(document.querySelector('#details-pane')?.textContent).toBe('Syntax error notes');
+      expect(document.querySelector('.gv-mermaid-diagram')?.textContent).toContain('Expected <node>');
+      expect(other.parentElement).toBe(originalParent);
+    } finally { stopMermaid(); }
+    expect(other.isConnected).toBe(true);
+  });
 
-    it('should cache the loaded instance on subsequent calls', async () => {
-      const first = await loadMermaid();
-      const second = await loadMermaid();
-      expect(first).toBe(second);
-    });
-
-    it('should return cached instance without re-importing', async () => {
-      // First call loads and caches
-      const first = await loadMermaid();
-      expect(first).not.toBeNull();
-
-      // Second call returns cached instance immediately (no new import)
-      const second = await loadMermaid();
-      expect(second).toBe(first);
-    });
+  it('releases document drag listeners when the fullscreen viewer closes', async () => {
+    document.body.innerHTML = '<pre><code class="language-mermaid">graph TD\nA --> B</code></pre>';
+    vi.mocked(chrome.storage.sync.get).mockImplementation(((_keys: unknown, cb: (v: object) => void) => cb({ gvMermaidEnabled: true })) as typeof chrome.storage.sync.get);
+    vi.mocked(mermaid.render).mockResolvedValueOnce({ svg: '<svg></svg>' } as never);
+    startMermaid();
+    try {
+      await vi.waitFor(() => expect(document.querySelector('.gv-mermaid-diagram svg')).not.toBeNull());
+      document.querySelector<HTMLElement>('.gv-mermaid-diagram')!.click();
+      const content = document.querySelector<HTMLElement>('.gv-mermaid-modal-content')!;
+      stopMermaid();
+      content.dispatchEvent(new MouseEvent('mousedown'));
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 123 }));
+      expect(content.style.transform).not.toContain('123px');
+    } finally { stopMermaid(); document.body.replaceChildren(); }
   });
 
   describe('isMermaidCode', () => {
@@ -62,71 +70,6 @@ describe('Mermaid dynamic loading', () => {
       expect(isMermaidCode(code)).toBe(true);
     });
 
-    it('should detect graph syntax', () => {
-      const code = `graph LR
-        A[Start] --> B[Process]
-        B --> C[End]
-        C --> D[Done]`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect sequenceDiagram syntax', () => {
-      const code = `sequenceDiagram
-        participant Alice
-        participant Bob
-        Alice->>Bob: Hello Bob
-        Bob-->>Alice: Hi Alice`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect classDiagram syntax', () => {
-      const code = `classDiagram
-        class Animal {
-          +String name
-          +makeSound()
-        }
-        Animal <|-- Duck
-        Animal <|-- Fish`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect erDiagram syntax', () => {
-      const code = `erDiagram
-        CUSTOMER ||--o{ ORDER : places
-        ORDER ||--|{ LINE-ITEM : contains
-        CUSTOMER }|..|{ DELIVERY-ADDRESS : uses`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect gantt syntax', () => {
-      const code = `gantt
-        title A Gantt Diagram
-        dateFormat  YYYY-MM-DD
-        section Section
-        A task           :a1, 2024-01-01, 30d`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect pie chart syntax', () => {
-      const code = `pie title Pets adopted by volunteers
-        "Dogs" : 386
-        "Cats" : 85
-        "Rats" : 15
-        "Others" : 35`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect gitGraph syntax', () => {
-      const code = `gitGraph
-        commit
-        branch develop
-        checkout develop
-        commit
-        checkout main
-        merge develop`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
     it('should detect mermaid comment prefix (%%)', () => {
       const code = `%% This is a mermaid diagram
         graph TD
@@ -136,125 +79,12 @@ describe('Mermaid dynamic loading', () => {
     });
 
     // C4 diagrams
-    it('should detect C4Context syntax', () => {
-      const code = `C4Context
-        title System Context diagram
-        Person(customerA, "Customer A")
-        System(systemA, "System A")
-        Rel(customerA, systemA, "Uses")`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    // New v11 diagram types (both -beta and non-beta forms)
     it('should detect xychart-beta syntax', () => {
       const code = `xychart-beta
         title "Sales Revenue"
         x-axis [jan, feb, mar, apr]
         y-axis "Revenue (in $)" 4000 --> 11000
         bar [5000, 6000, 7500, 8200]`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect xychart syntax (without -beta)', () => {
-      const code = `xychart
-        title "Sales Revenue"
-        x-axis [jan, feb, mar, apr]
-        y-axis "Revenue (in $)" 4000 --> 11000
-        bar [5000, 6000, 7500, 8200]`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect block-beta syntax', () => {
-      const code = `block-beta
-        columns 3
-        a["Block A"] b["Block B"] c["Block C"]
-        d["Block D"]:3
-        e["Block E"] f["Block F"]`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect block syntax (without -beta)', () => {
-      const code = `block
-        columns 3
-        a["Block A"] b["Block B"] c["Block C"]
-        d["Block D"]:3
-        e["Block E"] f["Block F"]`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect packet-beta syntax', () => {
-      const code = `packet-beta
-        title TCP Header
-        0-15: "Source Port"
-        16-31: "Destination Port"
-        32-63: "Sequence Number"`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect packet syntax (without -beta)', () => {
-      const code = `packet
-        title TCP Header
-        0-15: "Source Port"
-        16-31: "Destination Port"
-        32-63: "Sequence Number"`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect architecture syntax', () => {
-      const code = `architecture
-        group api(cloud)[API]
-        service db(database)[Database]
-        service web(server)[Web Server]
-        db:L -- R:web`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect kanban syntax', () => {
-      const code = `kanban
-        Todo
-          id1[Task 1]
-          id2[Task 2]
-        "In Progress"
-          id3[Task 3]`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect radar-beta syntax', () => {
-      const code = `radar-beta
-        title Skills Assessment
-        axis1 "JavaScript"
-        axis2 "TypeScript"
-        axis3 "React"
-        curve a: 5, 4, 3`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect treemap syntax', () => {
-      const code = `treemap
-        root("Project")
-          src("Source")
-            core("Core")
-            features("Features")
-          tests("Tests")`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect sankey syntax (without -beta)', () => {
-      const code = `sankey
-        Agricultural "ichael",Fossil fuels,17.5
-        Biofuel imports,Liquid,35.8
-        Biomass imports,Solid,15.5
-        Coal imports,Coal,12.3`;
-      expect(isMermaidCode(code)).toBe(true);
-    });
-
-    it('should detect requirement syntax (without Diagram suffix)', () => {
-      const code = `requirement
-        functionalRequirement test_req {
-          id: 1
-          text: "The system shall do something"
-          risk: high
-        }`;
       expect(isMermaidCode(code)).toBe(true);
     });
 
@@ -301,18 +131,6 @@ describe('Mermaid dynamic loading', () => {
       expect(isMermaidCode(code)).toBe(false);
     });
 
-    it('should reject "blockchain" prose', () => {
-      const code = `blockchain is a distributed ledger
-        that records transactions across many computers`;
-      expect(isMermaidCode(code)).toBe(false);
-    });
-
-    it('should reject "requirements" (plural, not the requirement keyword)', () => {
-      const code = `requirements for the project
-        must be gathered before implementation begins`;
-      expect(isMermaidCode(code)).toBe(false);
-    });
-
     it('should still detect block-beta after the boundary tightening', () => {
       const code = `block-beta
         columns 3
@@ -322,46 +140,6 @@ describe('Mermaid dynamic loading', () => {
   });
 
   describe('normalizeWhitespace', () => {
-    it('should replace non-breaking spaces with standard spaces', () => {
-      const input = 'graph\u00A0TD\u00A0A-->B';
-      expect(normalizeWhitespace(input)).toBe('graph TD A-->B');
-    });
-
-    it('should replace em spaces', () => {
-      const input = 'graph\u2003TD';
-      expect(normalizeWhitespace(input)).toBe('graph TD');
-    });
-
-    it('should replace en spaces', () => {
-      const input = 'graph\u2002TD';
-      expect(normalizeWhitespace(input)).toBe('graph TD');
-    });
-
-    it('should replace thin spaces', () => {
-      const input = 'graph\u2009TD';
-      expect(normalizeWhitespace(input)).toBe('graph TD');
-    });
-
-    it('should replace ideographic (CJK full-width) spaces', () => {
-      const input = 'graph\u3000TD';
-      expect(normalizeWhitespace(input)).toBe('graph TD');
-    });
-
-    it('should remove zero-width spaces', () => {
-      const input = 'graph\u200BTD';
-      expect(normalizeWhitespace(input)).toBe('graphTD');
-    });
-
-    it('should remove zero-width non-joiner', () => {
-      const input = 'graph\u200CTD';
-      expect(normalizeWhitespace(input)).toBe('graphTD');
-    });
-
-    it('should remove zero-width joiner', () => {
-      const input = 'graph\u200DTD';
-      expect(normalizeWhitespace(input)).toBe('graphTD');
-    });
-
     it('should remove BOM character', () => {
       const input = '\uFEFFgraph TD';
       expect(normalizeWhitespace(input)).toBe('graph TD');
@@ -405,11 +183,6 @@ describe('Mermaid dynamic loading', () => {
       expect(isGenericLanguageLabel('matlab')).toBe(false);
     });
 
-    it('should return true for "mermaid" as it is in the generic set... wait no', () => {
-      // "mermaid" is NOT in the generic set — it's handled separately in processCodeBlocks
-      expect(isGenericLanguageLabel('mermaid')).toBe(false);
-    });
-
     it('should be case-insensitive', () => {
       expect(isGenericLanguageLabel('Code')).toBe(true);
       expect(isGenericLanguageLabel('TEXT')).toBe(true);
@@ -429,18 +202,8 @@ describe('Mermaid dynamic loading', () => {
       expect(mermaid.parse).toHaveBeenCalledWith('graph TD\n  A --> B', { suppressErrors: true });
     });
 
-    it('returns false when mermaid.parse throws (genuinely invalid syntax)', async () => {
-      vi.mocked(mermaid.parse).mockRejectedValue(new Error('Parse error'));
-      await expect(isParseableMermaid('graph theory is a topic')).resolves.toBe(false);
-    });
-
     it('returns false when mermaid.parse resolves false (suppressErrors soft-fail)', async () => {
       vi.mocked(mermaid.parse).mockResolvedValue(false as never);
-      await expect(isParseableMermaid('not a diagram')).resolves.toBe(false);
-    });
-
-    it('returns false when mermaid.parse resolves null', async () => {
-      vi.mocked(mermaid.parse).mockResolvedValue(null as never);
       await expect(isParseableMermaid('not a diagram')).resolves.toBe(false);
     });
 

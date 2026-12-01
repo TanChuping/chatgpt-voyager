@@ -1,8 +1,16 @@
+import { findActivePageScope } from '../shared/activePage';
+
 const CHAT_INPUT_SELECTORS = [
   'textarea[data-gv-plain-text-input="true"]',
+  '#prompt-textarea:is(textarea, [contenteditable="true"], [contenteditable="plaintext-only"])',
+  ':is([data-chatgpt-composer], [data-testid="composer"], form[data-type="unified-composer"]) :is(textarea, [contenteditable="true"], [contenteditable="plaintext-only"])',
+  '[data-app-shell-active-page="true"] :is(form, [data-testid*="composer"]) [contenteditable="true"][role="textbox"]',
   'rich-textarea [contenteditable="true"]',
-  'div[contenteditable="true"][role="textbox"]',
   '.input-area textarea',
+] as const;
+
+const CUSTOM_SITE_SELECTORS = [
+  'div[contenteditable="true"][role="textbox"]',
   'textarea[placeholder*="Ask"]',
   'textarea',
 ] as const;
@@ -46,7 +54,7 @@ function execInsertText(text: string): boolean {
 
 // ChatGPT's Quill editor silently drops "\n" passed via insertText, so multi-line
 // prompts must be inserted segment-by-segment with insertParagraph between them.
-function insertMultilineViaExecCommand(text: string): boolean {
+function uninsertedMultilineSuffix(text: string): string {
   const segments = text.split('\n');
   for (let i = 0; i < segments.length; i++) {
     if (i > 0) {
@@ -56,14 +64,14 @@ function insertMultilineViaExecCommand(text: string): boolean {
       } catch {
         paragraphInserted = false;
       }
-      if (!paragraphInserted) return false;
+      if (!paragraphInserted) return '\n' + segments.slice(i).join('\n');
     }
     const segment = segments[i];
     if (segment.length > 0 && !execInsertText(segment)) {
-      return false;
+      return segments.slice(i).join('\n');
     }
   }
-  return true;
+  return '';
 }
 
 function insertTextViaDomFallback(
@@ -117,11 +125,8 @@ function insertTextIntoContentEditable(input: HTMLElement, text: string): boolea
   const activeSelection = placeSelection(input, currentRange);
   if (!activeSelection) return false;
 
-  const inserted = text.includes('\n') ? insertMultilineViaExecCommand(text) : execInsertText(text);
-
-  if (!inserted) {
-    insertTextViaDomFallback(input, activeSelection, text);
-  }
+  const remaining = text.includes('\n') ? uninsertedMultilineSuffix(text) : execInsertText(text) ? '' : text;
+  if (remaining) insertTextViaDomFallback(input, activeSelection, remaining);
 
   input.dispatchEvent(new Event('input', { bubbles: true }));
   return true;
@@ -150,9 +155,15 @@ export function findChatInput(options: FindChatInputOptions = {}): HTMLElement |
   const requireVisible = options.requireVisible ?? true;
   let fallback: HTMLElement | null = null;
 
-  for (const selector of CHAT_INPUT_SELECTORS) {
-    const elements = document.querySelectorAll(selector);
+  const chatGpt = location.hostname === 'chatgpt.com' || location.hostname === 'chat.openai.com';
+  const scope = findActivePageScope();
+  if (!scope) return null;
+  const selectors = chatGpt ? CHAT_INPUT_SELECTORS : [...CHAT_INPUT_SELECTORS, ...CUSTOM_SITE_SELECTORS];
+  for (const selector of selectors) {
+    const elements = scope.querySelectorAll(selector);
     for (const element of Array.from(elements)) {
+      if (element.closest('#gv-pm-panel, .gv-pm-favorites-popover, .gv-pm-support-popover')) continue;
+      if ((scope !== document || chatGpt) && element.closest('[role="dialog"], [data-turn-key], [data-message-author-role]')) continue;
       if (element instanceof HTMLElement && !fallback) {
         fallback = element;
       }

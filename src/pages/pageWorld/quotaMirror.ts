@@ -120,7 +120,16 @@ export function createQuotaMirror() {
     if (event.origin !== location.origin || !record(event.data)) return;
     if (event.data.__gvType === 'gv-quota-feature' && typeof event.data.enabled === 'boolean') {
       enabled = event.data.enabled;
-      if (!enabled) lastNative = null;
+      if (!enabled) {
+        // Disabled time is not a trusted observation interval. Discard only
+        // this mirror's volatile state and invalidate outstanding responses.
+        epoch++;
+        account = null;
+        accepted = 0;
+        snapshot = null;
+        failed = false;
+        lastNative = null;
+      }
     } else if (event.data.__gvType === 'gv-quota-subscribe' && enabled) {
       publish(); // In-memory replay; no sessionStorage or new request.
     } else if (event.data.__gvType === 'gv-quota-native' && enabled) {
@@ -148,6 +157,7 @@ export function createQuotaMirror() {
   window.addEventListener('message', listener);
   return {
     beforeFetch(input: RequestInfo | URL, init?: RequestInit): Ticket | null {
+      if (!enabled) return null;
       try {
         const raw =
           typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

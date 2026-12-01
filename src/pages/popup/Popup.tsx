@@ -10,11 +10,13 @@ import { PROJECT_REPOSITORY_URL } from '@/core/constants/project';
 import { CARD_REFRESH_MS, loadMysteryCard } from '@/core/services/mysteryCardFeed';
 import { cardText, renderMysteryCard, type MysteryCard } from '@/core/services/mysteryCard';
 import { StorageKeys } from '@/core/types/common';
+import { editedLayoutWidth, layoutWidthEnabled, layoutWidthPercent } from '@/core/utils/layoutWidth';
 import {
   DEFAULT_SINGLE_CONV_EXPORT_FORMAT,
   type SingleConvExportFormat,
   isSingleConvExportFormat,
 } from '@/features/singleConvExport';
+import { isReservedExtensionApiDomain } from '@/pages/background/customWebsiteDomains';
 import type { TranslationKey } from '@/utils/translations';
 
 import { DarkModeToggle } from '../../components/DarkModeToggle';
@@ -58,7 +60,6 @@ const FONT_PRESETS: readonly FontPreset[] = ['default', 'claude', 'gemini', 'cus
  */
 const MAX_CUSTOM_FONT_BYTES = 4 * 1024 * 1024;
 
-const LEGACY_BASELINE_PX = 1200;
 const CHAT_PERCENT = { min: 30, max: 100, defaultValue: 70 };
 const CHAT_FONT_SIZE = { min: 80, max: 150, defaultValue: 100 };
 const CODE_FONT_SIZE = { min: 80, max: 150, defaultValue: 100 };
@@ -70,12 +71,6 @@ const FOLDER_TREE_INDENT = { min: -8, max: 32, defaultValue: -8 };
 
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, Math.round(value)));
-
-const normalizePercent = (value: unknown, fallback: number, min: number, max: number) => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
-  if (value > max) return clamp((value / LEGACY_BASELINE_PX) * 100, min, max);
-  return clamp(value, min, max);
-};
 
 const normalizeNumber = (value: unknown, fallback: number, min: number, max: number) => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
@@ -344,13 +339,43 @@ function SupportPopover({ label }: { label: string }) {
   );
 }
 
+const layoutSettingKeys = [
+  StorageKeys.CHAT_WIDTH, StorageKeys.CHAT_WIDTH_ENABLED,
+  StorageKeys.EDIT_INPUT_WIDTH, StorageKeys.EDIT_INPUT_WIDTH_ENABLED,
+  StorageKeys.CHAT_FONT_SIZE, StorageKeys.CODE_FONT_SIZE,
+];
+
+async function writePopupSetting(items: Record<string, unknown>): Promise<void> {
+  const [key, desired] = Object.entries(items)[0];
+  if (key === StorageKeys.CHAT_WIDTH || key === StorageKeys.EDIT_INPUT_WIDTH) {
+    const current = (await browser.storage.sync.get(key))[key];
+    const fallback = key === StorageKeys.CHAT_WIDTH ? CHAT_PERCENT.defaultValue : EDIT_PERCENT.defaultValue;
+    const value = editedLayoutWidth(current, Number(desired), fallback);
+    if (value !== undefined) await browser.storage.sync.set({ [key]: value });
+    return;
+  }
+  if (key === StorageKeys.CHAT_FONT_SIZE || key === StorageKeys.CODE_FONT_SIZE) {
+    const current = (await browser.storage.sync.get(key))[key];
+    const { defaultValue, min, max } = key === StorageKeys.CHAT_FONT_SIZE ? CHAT_FONT_SIZE : CODE_FONT_SIZE;
+    if (current !== undefined && (typeof current !== 'number' || !Number.isFinite(current) || current < min || current > max)) {
+      throw new Error('Unrecognized stored font size');
+    }
+    if (normalizeNumber(current, defaultValue, min, max) === desired) return;
+  }
+  if (key === StorageKeys.CHAT_WIDTH_ENABLED || key === StorageKeys.EDIT_INPUT_WIDTH_ENABLED) {
+    const flag = (await browser.storage.sync.get(key))[key];
+    if (flag !== undefined && typeof flag !== 'boolean') throw new Error('Unrecognized stored width switch');
+  }
+  await browser.storage.sync.set(items);
+}
+
 export default function Popup() {
   const { t } = useLanguage();
   const translationRef = useRef(t);
   translationRef.current = t;
   const viewActiveRef = useRef(true);
   const [settingWrites] = useState(() =>
-    createSettingWriteQueue((items) => browser.storage.sync.set(items)),
+    createSettingWriteQueue(writePopupSetting),
   );
   useEffect(() => {
     viewActiveRef.current = true;
@@ -436,6 +461,56 @@ export default function Popup() {
   const customFontInputRef = useRef<HTMLInputElement | null>(null);
   const [editInputWidthEnabled, setEditInputWidthEnabled] = useState(false);
   const [editInputWidth, setEditInputWidth] = useState(EDIT_PERCENT.defaultValue);
+  const layoutSettings = useRef<Record<string, unknown>>({});
+  useEffect(() => {
+    let active = true;
+    const pending: Record<string, unknown> = {};
+    const renderWidth = (widthKey: string, flagKey: string, fallback: number,
+      setWidth: (value: number) => void, setEnabled: (value: boolean) => void) => {
+      const row = layoutSettings.current;
+      const percent = layoutWidthPercent(row[widthKey], fallback);
+      const enabled = layoutWidthEnabled(row[widthKey], row[flagKey], fallback);
+      settingWrites.acknowledge({ [widthKey]: percent, [flagKey]: enabled });
+      setWidth(percent);
+      setEnabled(enabled);
+    };
+    const refresh = (changed: Record<string, unknown>) => {
+      Object.assign(layoutSettings.current, changed);
+      if (StorageKeys.CHAT_WIDTH in changed || StorageKeys.CHAT_WIDTH_ENABLED in changed) {
+        renderWidth(StorageKeys.CHAT_WIDTH, StorageKeys.CHAT_WIDTH_ENABLED, CHAT_PERCENT.defaultValue, setChatWidth, setChatWidthEnabled);
+      }
+      if (StorageKeys.EDIT_INPUT_WIDTH in changed || StorageKeys.EDIT_INPUT_WIDTH_ENABLED in changed) {
+        renderWidth(StorageKeys.EDIT_INPUT_WIDTH, StorageKeys.EDIT_INPUT_WIDTH_ENABLED, EDIT_PERCENT.defaultValue, setEditInputWidth, setEditInputWidthEnabled);
+      }
+      for (const [key, spec, setValue] of [
+        [StorageKeys.CHAT_FONT_SIZE, CHAT_FONT_SIZE, setChatFontSize],
+        [StorageKeys.CODE_FONT_SIZE, CODE_FONT_SIZE, setCodeFontSize],
+      ] as const) {
+        if (!(key in changed)) continue;
+        const percent = normalizeNumber(changed[key], spec.defaultValue, spec.min, spec.max);
+        settingWrites.acknowledge({ [key]: percent });
+        setValue(percent);
+      }
+    };
+    const changed = (entries: Record<string, {newValue?: unknown}>, area: string) => {
+      if (!active || area !== 'sync') return;
+      const next: Record<string, unknown> = {};
+      for (const key of layoutSettingKeys) {
+        if (entries[key]) next[key] = entries[key].newValue;
+      }
+      Object.assign(pending, next);
+      refresh(next);
+    };
+    browser.storage.onChanged.addListener(changed);
+    void browser.storage.sync.get(layoutSettingKeys).then(stored => {
+      if (active) refresh({ ...stored, ...pending });
+    }).catch(() => {});
+    return () => {
+      active = false;
+      browser.storage.onChanged.removeListener(changed);
+    };
+  }, [settingWrites]);
+
   const [railToggleEnabled, setRailToggleEnabled] = useState(true);
   const [quotaRingEnabled, setQuotaRingEnabled] = useState(true);
   const [driveAutoAllowEnabled, setDriveAutoAllowEnabled] = useState(false);
@@ -463,10 +538,34 @@ export default function Popup() {
   const [promptViewMode, setPromptViewMode] = useState<PromptViewMode>('comfortable');
   const [customWebsites, setCustomWebsites] = useState<string[]>([]);
   const [customWebsiteInput, setCustomWebsiteInput] = useState('');
+  const [sitesMissingAccess, setSitesMissingAccess] = useState<string[]>([]);
+  useEffect(() => {
+    let current = true;
+    const listed = customWebsites.filter((domain) => !isReservedExtensionApiDomain(domain));
+    void Promise.all(listed.map(async (domain) => {
+      try {
+        return await browser.permissions.contains({ origins: toMatchPatterns(domain) }) ? null : domain;
+      } catch {
+        return null;
+      }
+    })).then((result) => {
+      if (current) setSitesMissingAccess(result.filter((domain): domain is string => domain !== null));
+    });
+    return () => { current = false; };
+  }, [customWebsites]);
   const [customWebsiteNotice, setCustomWebsiteNotice] = useState<PopupNotice | null>(null);
 
   const setSyncStorage = useCallback(async (items: Record<string, unknown>) => {
     await browser.storage.sync.set(items);
+  }, []);
+
+  const openCloudSyncWorkbench = useCallback(() => {
+    const url = browser.runtime.getURL('src/pages/options/index.html#cloud-sync');
+    if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
+      void chrome.tabs.create({ url });
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
   }, []);
 
   /**
@@ -600,12 +699,8 @@ export default function Popup() {
         [StorageKeys.GV_FOLDER_BELOW_PROJECTS]: false,
         [StorageKeys.GV_FOLDER_SPACING]: FOLDER_SPACING.defaultValue,
         [StorageKeys.GV_FOLDER_TREE_INDENT]: FOLDER_TREE_INDENT.defaultValue,
-        [StorageKeys.CHAT_WIDTH_ENABLED]: false,
-        [StorageKeys.CHAT_WIDTH]: CHAT_PERCENT.defaultValue,
         [StorageKeys.CHAT_FONT_SIZE_ENABLED]: false,
-        [StorageKeys.CHAT_FONT_SIZE]: CHAT_FONT_SIZE.defaultValue,
         [StorageKeys.CODE_FONT_SIZE_ENABLED]: false,
-        [StorageKeys.CODE_FONT_SIZE]: CODE_FONT_SIZE.defaultValue,
         [StorageKeys.LONG_CODE_BLOCK_COLLAPSE_ENABLED]: false,
         [StorageKeys.CHAT_LINE_HEIGHT_ENABLED]: false,
         [StorageKeys.CHAT_LINE_HEIGHT]: CHAT_LINE_HEIGHT.defaultValue,
@@ -614,8 +709,6 @@ export default function Popup() {
         [StorageKeys.CHAT_FONT_FAMILY_ENABLED]: false,
         [StorageKeys.CHAT_FONT_FAMILY]: 'default',
         [StorageKeys.CHAT_CUSTOM_FONT_NAME]: '',
-        [StorageKeys.EDIT_INPUT_WIDTH_ENABLED]: false,
-        [StorageKeys.EDIT_INPUT_WIDTH]: EDIT_PERCENT.defaultValue,
         [StorageKeys.GV_RAIL_TOGGLE_ENABLED]: true,
         [StorageKeys.GV_QUOTA_RING_ENABLED]: true,
         [StorageKeys.DRIVE_AUTO_ALLOW_ENABLED]: false,
@@ -670,33 +763,8 @@ export default function Popup() {
             FOLDER_TREE_INDENT.max,
           ),
         );
-        setChatWidthEnabled(result[StorageKeys.CHAT_WIDTH_ENABLED] === true);
-        setChatWidth(
-          normalizePercent(
-            result[StorageKeys.CHAT_WIDTH],
-            CHAT_PERCENT.defaultValue,
-            CHAT_PERCENT.min,
-            CHAT_PERCENT.max,
-          ),
-        );
         setChatFontSizeEnabled(result[StorageKeys.CHAT_FONT_SIZE_ENABLED] === true);
-        setChatFontSize(
-          normalizeNumber(
-            result[StorageKeys.CHAT_FONT_SIZE],
-            CHAT_FONT_SIZE.defaultValue,
-            CHAT_FONT_SIZE.min,
-            CHAT_FONT_SIZE.max,
-          ),
-        );
         setCodeFontSizeEnabled(result[StorageKeys.CODE_FONT_SIZE_ENABLED] === true);
-        setCodeFontSize(
-          normalizeNumber(
-            result[StorageKeys.CODE_FONT_SIZE],
-            CODE_FONT_SIZE.defaultValue,
-            CODE_FONT_SIZE.min,
-            CODE_FONT_SIZE.max,
-          ),
-        );
         setLongCodeBlockCollapse(result[StorageKeys.LONG_CODE_BLOCK_COLLAPSE_ENABLED] === true);
         setChatLineHeightEnabled(result[StorageKeys.CHAT_LINE_HEIGHT_ENABLED] === true);
         setChatLineHeight(
@@ -723,15 +791,6 @@ export default function Popup() {
         );
         const rawCustomName = result[StorageKeys.CHAT_CUSTOM_FONT_NAME];
         setCustomFontName(typeof rawCustomName === 'string' ? rawCustomName : '');
-        setEditInputWidthEnabled(result[StorageKeys.EDIT_INPUT_WIDTH_ENABLED] === true);
-        setEditInputWidth(
-          normalizePercent(
-            result[StorageKeys.EDIT_INPUT_WIDTH],
-            EDIT_PERCENT.defaultValue,
-            EDIT_PERCENT.min,
-            EDIT_PERCENT.max,
-          ),
-        );
         setRailToggleEnabled(result[StorageKeys.GV_RAIL_TOGGLE_ENABLED] !== false);
         setQuotaRingEnabled(result[StorageKeys.GV_QUOTA_RING_ENABLED] !== false);
         setDriveAutoAllowEnabled(result[StorageKeys.DRIVE_AUTO_ALLOW_ENABLED] === true);
@@ -800,27 +859,59 @@ export default function Popup() {
     [settingWrites],
   );
 
-  const addCustomWebsite = useCallback(async () => {
-    const domain = normalizeDomain(customWebsiteInput);
+  const commitWidth = (key: string, percent: number, fallback: number, setter: React.Dispatch<React.SetStateAction<number>>) => {
+    const previous = layoutWidthPercent(layoutSettings.current[key], fallback);
+    updateToggle(setter, key, percent, previous);
+  };
+
+  const commitFontSize = (
+    key: typeof StorageKeys.CHAT_FONT_SIZE | typeof StorageKeys.CODE_FONT_SIZE,
+    percent: number,
+    setter: React.Dispatch<React.SetStateAction<number>>,
+  ) => {
+    const { defaultValue, min, max } = key === StorageKeys.CHAT_FONT_SIZE ? CHAT_FONT_SIZE : CODE_FONT_SIZE;
+    const previous = normalizeNumber(layoutSettings.current[key], defaultValue, min, max);
+    updateToggle(setter, key, percent, previous);
+  };
+
+  const addCustomWebsite = useCallback(async (input = customWebsiteInput) => {
+    const domain = normalizeDomain(input);
     if (!domain) return;
-    if (customWebsites.includes(domain)) {
+    if (isReservedExtensionApiDomain(domain)) {
+      setCustomWebsiteNotice({ key: 'customWebsiteReserved', mark: '✗' });
+      return;
+    }
+    const alreadyListed = customWebsites.includes(domain);
+    if (alreadyListed && !sitesMissingAccess.includes(domain)) {
       setCustomWebsiteNotice({ key: 'customWebsiteAlreadyAdded' });
       return;
     }
 
-    const origins = toMatchPatterns(domain);
-    const granted = await browser.permissions.request({ origins });
-    if (!granted) {
-      setCustomWebsiteNotice({ key: 'permissionDenied' });
+    // Request immediately in this button's user gesture, including on a new
+    // device where storage.sync already lists the site but permission is absent.
+    try {
+      if (!(await browser.permissions.request({ origins: toMatchPatterns(domain) }))) {
+        setCustomWebsiteNotice({ key: 'permissionDenied' });
+        return;
+      }
+    } catch {
+      setCustomWebsiteNotice({ key: 'permissionRequestFailed', mark: '✗' });
       return;
     }
-
-    const next = [...customWebsites, domain];
-    setCustomWebsites(next);
+    if (!alreadyListed) {
+      const next = [...customWebsites, domain];
+      try {
+        await setSyncStorage({ [StorageKeys.PROMPT_CUSTOM_WEBSITES]: next });
+      } catch {
+        setCustomWebsiteNotice({ key: 'settingsSaveFailed', mark: '✗' });
+        return;
+      }
+      setCustomWebsites(next);
+    }
+    setSitesMissingAccess((sites) => sites.filter((item) => item !== domain));
     setCustomWebsiteInput('');
-    setCustomWebsiteNotice({ key: 'websiteAdded' });
-    await setSyncStorage({ [StorageKeys.PROMPT_CUSTOM_WEBSITES]: next });
-  }, [customWebsiteInput, customWebsites, setSyncStorage]);
+    setCustomWebsiteNotice({ key: alreadyListed ? 'customWebsiteAccessGranted' : 'websiteAdded' });
+  }, [customWebsiteInput, customWebsites, sitesMissingAccess, setSyncStorage]);
 
   const removeCustomWebsite = useCallback(
     async (domain: string) => {
@@ -1167,7 +1258,8 @@ export default function Popup() {
               narrowLabel={t('chatWidthNarrow')}
               wideLabel={t('chatWidthWide')}
               onChange={setChatWidth}
-              onChangeComplete={(value) => void setSyncStorage({ [StorageKeys.CHAT_WIDTH]: value })}
+              onChangeComplete={(value) => commitWidth(StorageKeys.CHAT_WIDTH, value, CHAT_PERCENT.defaultValue, setChatWidth)}
+              commitChangesOnly
               enabled={chatWidthEnabled}
               onToggle={(value) =>
                 updateToggle(
@@ -1187,9 +1279,8 @@ export default function Popup() {
               narrowLabel={t('chatFontSizeSmall')}
               wideLabel={t('chatFontSizeLarge')}
               onChange={setChatFontSize}
-              onChangeComplete={(value) =>
-                void setSyncStorage({ [StorageKeys.CHAT_FONT_SIZE]: value })
-              }
+              onChangeComplete={(value) => commitFontSize(StorageKeys.CHAT_FONT_SIZE, value, setChatFontSize)}
+              commitChangesOnly
               enabled={chatFontSizeEnabled}
               onToggle={(value) =>
                 updateToggle(
@@ -1209,9 +1300,8 @@ export default function Popup() {
               narrowLabel={t('chatFontSizeSmall')}
               wideLabel={t('chatFontSizeLarge')}
               onChange={setCodeFontSize}
-              onChangeComplete={(value) =>
-                void setSyncStorage({ [StorageKeys.CODE_FONT_SIZE]: value })
-              }
+              onChangeComplete={(value) => commitFontSize(StorageKeys.CODE_FONT_SIZE, value, setCodeFontSize)}
+              commitChangesOnly
               enabled={codeFontSizeEnabled}
               onToggle={(value) =>
                 updateToggle(
@@ -1367,8 +1457,9 @@ export default function Popup() {
               wideLabel={t('chatWidthWide')}
               onChange={setEditInputWidth}
               onChangeComplete={(value) =>
-                void setSyncStorage({ [StorageKeys.EDIT_INPUT_WIDTH]: value })
+                commitWidth(StorageKeys.EDIT_INPUT_WIDTH, value, EDIT_PERCENT.defaultValue, setEditInputWidth)
               }
+              commitChangesOnly
               enabled={editInputWidthEnabled}
               onToggle={(value) =>
                 updateToggle(
@@ -1748,6 +1839,11 @@ export default function Popup() {
             {customWebsites.map((domain) => (
               <div key={domain} className="gv-row items-center py-1.5">
                 <span className="text-fg min-w-0 flex-1 truncate text-[13px]">{domain}</span>
+                {sitesMissingAccess.includes(domain) && (
+                  <Button type="button" size="sm" onClick={() => void addCustomWebsite(domain)}>
+                    {t('customWebsiteGrantAccess')}
+                  </Button>
+                )}
                 <Button
                   type="button"
                   variant="ghost"
@@ -1761,12 +1857,19 @@ export default function Popup() {
             ))}
           </Group>
         </Section>
+
+        <Section index={5} title={t('cloudSyncSectionTitle')}>
+          <Group>
+            <NavRow
+              title={t('localTransferTitle')}
+              onClick={() => void chrome.runtime.openOptionsPage()}
+            />
+            <NavRow title={t('cloudSyncNavEntry')} onClick={openCloudSyncWorkbench} />
+          </Group>
+        </Section>
       </div>
 
       <footer className="gv-footer">
-        <button type="button" className="gv-footer-link gv-transfer-launch" onClick={() => void chrome.runtime.openOptionsPage()}>
-          {t('localTransferTitle')}
-        </button>
         <span className="gv-version">{extVersion ? `v${extVersion}` : 'GPT-Voyager'}</span>
         <div className="flex min-w-0 items-center gap-0.5">
           <a

@@ -46,8 +46,8 @@ describe('createNewChatInFolder', () => {
   beforeEach(() => {
     originalLocation = window.location;
     locationMock = {
-      pathname: '/app',
-      origin: 'https://gemini.google.com',
+      pathname: '/',
+      origin: 'https://chatgpt.com',
       href: '',
       reload: vi.fn(),
     };
@@ -86,8 +86,8 @@ describe('createNewChatInFolder', () => {
     });
   });
 
-  it('reloads when already on /app', async () => {
-    locationMock.pathname = '/app';
+  it('reloads when already on the ChatGPT home route', async () => {
+    locationMock.pathname = '/';
     manager = new FolderManager();
     const typedManager = manager as unknown as TestableManager;
 
@@ -99,8 +99,8 @@ describe('createNewChatInFolder', () => {
     expect(locationMock.href).toBe('');
   });
 
-  it('navigates to /app from a conversation page', async () => {
-    locationMock.pathname = '/app/abc123def456';
+  it('navigates home from a conversation page', async () => {
+    locationMock.pathname = '/c/abc123def456';
     manager = new FolderManager();
     const typedManager = manager as unknown as TestableManager;
 
@@ -108,12 +108,12 @@ describe('createNewChatInFolder', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(locationMock.href).toBe('https://gemini.google.com/app');
+    expect(locationMock.href).toBe('https://chatgpt.com/');
     expect(locationMock.reload).not.toHaveBeenCalled();
   });
 
-  it('preserves the multi-account user prefix (/u/N/app)', async () => {
-    locationMock.pathname = '/u/2/c/abc';
+  it('preserves locale and custom GPT when opening a new chat', async () => {
+    locationMock.pathname = '/fr/g/g-example/c/abc';
     manager = new FolderManager();
     const typedManager = manager as unknown as TestableManager;
 
@@ -121,12 +121,12 @@ describe('createNewChatInFolder', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(locationMock.href).toBe('https://gemini.google.com/u/2/app');
+    expect(locationMock.href).toBe('https://chatgpt.com/fr/g/g-example');
   });
 
   it('falls back to navigating when storage.set rejects with a generic error', async () => {
     mockBrowserStorage.local.set.mockRejectedValue(new Error('quota exceeded'));
-    locationMock.pathname = '/app/abc';
+    locationMock.pathname = '/c/abc';
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     manager = new FolderManager();
@@ -137,14 +137,14 @@ describe('createNewChatInFolder', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(locationMock.href).toBe('https://gemini.google.com/app');
+    expect(locationMock.href).toBe('https://chatgpt.com/');
     expect(warnSpy).toHaveBeenCalled();
     warnSpy.mockRestore();
   });
 
   it('does not navigate when extension context is invalidated', async () => {
     mockBrowserStorage.local.set.mockRejectedValue(new Error('Extension context invalidated.'));
-    locationMock.pathname = '/app/abc';
+    locationMock.pathname = '/c/abc';
 
     manager = new FolderManager();
     const typedManager = manager as unknown as TestableManager;

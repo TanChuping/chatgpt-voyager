@@ -24,6 +24,7 @@ vi.mock('@/utils/i18n', () => ({
 
 type TestableManager = {
   data: FolderData;
+  sidebarContainer: HTMLElement;
   navigateToConversationById: (folderId: string, conversationId: string) => void;
   markConversationAsRecentlyOpened: (conversationId: string) => void;
   navigateWithFullReload: (url: string) => void;
@@ -33,7 +34,7 @@ function createConversation(hexId: string): ConversationReference {
   return {
     conversationId: `c_${hexId}`,
     title: `Conversation ${hexId.slice(0, 6)}`,
-    url: `https://gemini.google.com/app/${hexId}`,
+    url: `https://chatgpt.com/c/${hexId}`,
     addedAt: Date.now(),
   };
 }
@@ -43,15 +44,14 @@ function appendNativeConversation(
   onClick: (event: MouseEvent) => void,
 ): HTMLAnchorElement {
   const nativeRow = document.createElement('div');
-  nativeRow.setAttribute('data-test-id', 'conversation');
-  nativeRow.setAttribute('jslog', `["c_${hexId}"]`);
+  nativeRow.setAttribute('data-testid', 'conversation');
 
   const link = document.createElement('a');
-  link.href = `/app/${hexId}`;
+  link.href = `/c/${hexId}`;
   link.addEventListener('click', onClick);
 
   nativeRow.appendChild(link);
-  document.body.appendChild(nativeRow);
+  document.querySelector('nav')!.appendChild(nativeRow);
 
   return link;
 }
@@ -61,7 +61,8 @@ describe('folder conversation navigation', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    window.history.replaceState({}, '', '/app/original12345678');
+    document.body.innerHTML = '<nav></nav>';
+    window.history.replaceState({}, '', '/c/original12345678');
   });
 
   afterEach(() => {
@@ -78,6 +79,7 @@ describe('folder conversation navigation', () => {
 
     manager = new FolderManager();
     const typedManager = manager as unknown as TestableManager;
+    typedManager.sidebarContainer = document.querySelector('nav')!;
     typedManager.data = {
       folders: [],
       folderContents: {
@@ -93,7 +95,7 @@ describe('folder conversation navigation', () => {
       .mockImplementation(() => {});
     const clickSpy = vi.fn((event: MouseEvent) => {
       event.preventDefault();
-      window.history.pushState({}, '', `/app/${targetHexId}`);
+      window.history.pushState({}, '', `/c/${targetHexId}`);
     });
 
     appendNativeConversation(targetHexId, clickSpy);
@@ -102,7 +104,7 @@ describe('folder conversation navigation', () => {
     vi.advanceTimersByTime(300);
 
     expect(clickSpy).toHaveBeenCalledTimes(1);
-    expect(window.location.pathname).toBe(`/app/${targetHexId}`);
+    expect(window.location.pathname).toBe(`/c/${targetHexId}`);
     expect(hardNavigateSpy).not.toHaveBeenCalled();
     expect(markSpy).not.toHaveBeenCalled();
   });
@@ -112,6 +114,7 @@ describe('folder conversation navigation', () => {
 
     manager = new FolderManager();
     const typedManager = manager as unknown as TestableManager;
+    typedManager.sidebarContainer = document.querySelector('nav')!;
     typedManager.data = {
       folders: [],
       folderContents: {
@@ -141,6 +144,24 @@ describe('folder conversation navigation', () => {
     expect(markSpy).toHaveBeenCalledTimes(1);
     expect(markSpy).toHaveBeenCalledWith(targetHexId);
     expect(hardNavigateSpy).toHaveBeenCalledTimes(1);
-    expect(hardNavigateSpy).toHaveBeenCalledWith(`https://gemini.google.com/app/${targetHexId}`);
+    expect(hardNavigateSpy).toHaveBeenCalledWith(`https://chatgpt.com/c/${targetHexId}`);
+  });
+  it('does not navigate back after the user opens a different conversation during confirmation', () => {
+    const target = 'abc-target';
+    manager = new FolderManager();
+    const nav = manager as unknown as TestableManager;
+    nav.sidebarContainer = document.querySelector('nav')!;
+    nav.data = { folders: [], folderContents: { f: [createConversation(target)] } };
+    const hard = vi.spyOn(nav, 'navigateWithFullReload').mockImplementation(() => {});
+    vi.spyOn(nav, 'markConversationAsRecentlyOpened').mockImplementation(() => {});
+    appendNativeConversation(target, (event) => {
+      event.preventDefault();
+      window.history.pushState({}, '', `/c/${target}`);
+    });
+    appendNativeConversation('another-history-row', (event) => event.preventDefault());
+    nav.navigateToConversationById('f', `c_${target}`);
+    window.history.pushState({}, '', '/c/user-later-choice');
+    vi.advanceTimersByTime(300);
+    expect(hard).not.toHaveBeenCalled();
   });
 });

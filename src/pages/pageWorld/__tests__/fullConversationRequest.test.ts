@@ -102,3 +102,31 @@ it('does not publish a mapping slice as full history', async () => {
     location.origin,
   );
 });
+
+it('does not publish or acknowledge success for a full read superseded while awaiting its body', async () => {
+  window.history.pushState({}, '', `/c/${id}`);
+  let resolveBody!: (body: unknown) => void;
+  const body = new Promise((resolve) => { resolveBody = resolve; });
+  const fetchPage = vi.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ accessToken: 'test-token' }) })
+    .mockResolvedValueOnce({ ok: true, json: () => body });
+  const captured = vi.fn();
+  let current = true;
+  const begin = vi.fn(() => () => current);
+  const post = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+  stop = installFullConversationRequest(fetchPage, captured, begin);
+  window.dispatchEvent(new MessageEvent('message', {
+    source: window, origin: location.origin,
+    data: { __gvType: 'gv-conv-full-request', payload: { convId: id, requestId: 'stale' } },
+  }));
+  await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(2));
+  expect(begin).toHaveBeenCalledExactlyOnceWith(id);
+  current = false;
+  resolveBody(full);
+  await vi.waitFor(() => expect(post).toHaveBeenCalled());
+  expect(captured).not.toHaveBeenCalled();
+  expect(post).toHaveBeenCalledWith(
+    { __gvType: 'gv-conv-full-result', payload: { convId: id, requestId: 'stale', ok: false } },
+    location.origin,
+  );
+});

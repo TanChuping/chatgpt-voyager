@@ -158,6 +158,15 @@ export async function hydrateConversationHistory(
         }
       }
     } else {
+      // The DOM-only fallback must cover the part below the reading position too.
+      const bottom = scrollBounds(container).bottom;
+      if (Math.abs(container.scrollTop - bottom) > 2) {
+        container.scrollTop = bottom;
+        container.dispatchEvent(new Event('scroll', { bubbles: true }));
+        await wait(options.settleDelayMs ?? DEFAULT_SETTLE_DELAY_MS);
+        ensureCurrent();
+        mergeCollected(collected, collect());
+      }
       for (let step = 0; step < (options.maxSteps ?? DEFAULT_MAX_STEPS); step += 1) {
         const atTop = isAtTop();
         if (atTop && stableTopPasses >= STABLE_TOP_PASSES) {

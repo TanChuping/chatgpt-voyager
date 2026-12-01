@@ -21,6 +21,16 @@ function createChromeMock(): MockedChrome {
               },
             },
           },
+          [`${StorageKeys.TIMELINE_HIERARCHY}:acct:historical`]: {
+            conversations: {
+              'gemini:conv:scoped': {
+                conversationUrl: 'https://gemini.google.com/u/1/app/scoped',
+                levels: { 'turn-3': 3 },
+                collapsed: [],
+                updatedAt: 5678,
+              },
+            },
+          },
         }),
         set: vi.fn().mockResolvedValue(undefined),
         remove: vi.fn().mockResolvedValue(undefined),

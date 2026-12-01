@@ -34,7 +34,7 @@ export function fixBrokenBoldTags(root: HTMLElement) {
         parent.closest('.math-inline') ||
         // Skip editable areas to avoid modifying user input
         parent.closest('rich-textarea') ||
-        parent.closest('[contenteditable="true"]') ||
+        parent.closest('textarea, [contenteditable]:not([contenteditable="false"])') ||
         parent.closest('[role="textbox"]'))
     ) {
       continue;
@@ -191,40 +191,23 @@ export function fixBrokenBoldTags(root: HTMLElement) {
 export function startMarkdownPatcher() {
   logger.info('Starting Markdown Patcher');
 
-  // Initial fix
-  fixBrokenBoldTags(document.body);
-
+  const assistant = '[data-message-author-role="assistant"], [data-message-author-role="model"], article[data-author="assistant"], article[data-author="model"], [data-markdown-text-style="assistant-message"]';
+  const repair = (node: Node) => {
+    const element = node instanceof HTMLElement ? node : node.parentElement;
+    if (!element || (node instanceof Text && !node.data.includes('**'))) return;
+    if (element.closest(assistant)) {
+      fixBrokenBoldTags(element);
+    } else if (node instanceof HTMLElement) {
+      node.querySelectorAll<HTMLElement>(assistant).forEach(fixBrokenBoldTags);
+    }
+  };
+  repair(document.body);
   const observer = new MutationObserver((mutations) => {
-    // Collect all added nodes to scan them
-    const nodesToScan: HTMLElement[] = [];
-
-    for (const m of mutations) {
-      m.addedNodes.forEach((node) => {
-        if (node.nodeType === Node.ELEMENT_NODE) {
-          nodesToScan.push(node as HTMLElement);
-        }
-      });
-    }
-
-    if (nodesToScan.length > 0) {
-      nodesToScan.forEach((node) => {
-        // Skip editable areas to avoid modifying user input
-        if (
-          node.closest('rich-textarea') ||
-          node.closest('[contenteditable="true"]') ||
-          node.closest('[role="textbox"]')
-        ) {
-          return;
-        }
-        fixBrokenBoldTags(node);
-      });
+    for (const mutation of mutations) {
+      if (mutation.type === 'characterData') repair(mutation.target);
+      else mutation.addedNodes.forEach(repair);
     }
   });
-
-  observer.observe(document.body, {
-    childList: true,
-    subtree: true,
-  });
-
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
   return () => observer.disconnect();
 }

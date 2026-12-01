@@ -12,17 +12,15 @@ import browser from 'webextension-polyfill';
 import { PROJECT_REPOSITORY_URL } from '@/core/constants/project';
 import { logger } from '@/core/services/LoggerService';
 import { exportBackupableSyncSettings } from '@/core/services/SettingsBackupService';
-import { promptStorageService } from '@/core/services/StorageService';
 import { CARD_REFRESH_MS, loadMysteryCard } from '@/core/services/mysteryCardFeed';
 import { cardText, renderMysteryCard, type MysteryCard } from '@/core/services/mysteryCard';
-import { type StorageKey, StorageKeys } from '@/core/types/common';
+import { StorageKeys } from '@/core/types/common';
 import {
   buildConversationIdFromUrl,
   extractConversationIdFromUrl,
 } from '@/core/utils/conversationIdentity';
 import { isExtensionContextInvalidatedError } from '@/core/utils/extensionContext';
 import { buildStarredMessageUrl } from '@/core/utils/starredNavigation';
-import { migrateFromLocalStorage } from '@/core/utils/storageMigration';
 import { EXTENSION_VERSION } from '@/core/utils/version';
 import {
   getTimelineHierarchyStorageKeysToRead,
@@ -50,6 +48,7 @@ import { extractPlainTitle } from './compactTitle';
 import { parsePromptImportPayload } from './importPayload';
 import { keepPromptManagerMounted } from './mountGuard';
 import { activatePromptText } from './promptClickAction';
+import { PromptOriginStorage, promptKeys, type PromptKey, type PromptSnapshot } from './promptOriginStorage';
 import { type PromptItem, savePrompt } from './savePrompt';
 import { getScrollHintState } from './scrollHint';
 
@@ -239,25 +238,6 @@ const normalizeVersionString = (version?: string | null): string | null => {
   const trimmed = version.trim();
   return trimmed ? trimmed.replace(/^v/i, '') : null;
 };
-
-async function readStorage<T>(key: StorageKey, fallback: T): Promise<T> {
-  const result = await promptStorageService.get<T>(key);
-  if (result.success) {
-    return result.data;
-  }
-  pmLogger.debug(`Key not found: ${key}, using fallback`);
-  return fallback;
-}
-
-async function writeStorage<T>(key: StorageKey, value: T): Promise<void> {
-  const result = await promptStorageService.set(key, value);
-  if (!result.success) {
-    pmLogger.error(`Failed to write key: ${key}`, {
-      error: result.error?.message || 'Unknown error',
-      errorDetails: result.error,
-    });
-  }
-}
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -498,25 +478,80 @@ function computeAnchoredPosition(
   return { top, left: Math.round(tentativeLeft) };
 }
 
-export async function startPromptManager(): Promise<{ destroy: () => void }> {
+interface PromptManagerHandle {
+  destroy: () => void;
+  setHidden?: (hidden: boolean) => void;
+}
+
+export async function startPromptManager(): Promise<PromptManagerHandle> {
+  let hidden = true;
+  let changed = false;
+  let closed = false;
+  let mounted: PromptManagerHandle | undefined;
+  let pending: Promise<void> | undefined;
+  const reconcile = (): Promise<void> => {
+    if (!closed && !hidden && !pending) {
+      pending = mountPromptManager().then((manager) => {
+        if (closed) manager.destroy();
+        else {
+          mounted = manager;
+          manager.setHidden?.(hidden);
+        }
+      });
+    }
+    mounted?.setHidden?.(hidden);
+    return pending ?? Promise.resolve();
+  };
+  const changedVisibility = (changes: Record<string, browser.Storage.StorageChange>, area: string) => {
+    if (closed || area !== 'sync' || !changes.gvHidePromptManager) return;
+    changed = true;
+    hidden = changes.gvHidePromptManager.newValue === true;
+    void reconcile();
+  };
+  try { browser.storage.onChanged.addListener(changedVisibility); } catch {}
+  try {
+    const initial = await browser.storage.sync.get({ gvHidePromptManager: false });
+    if (!changed) hidden = initial.gvHidePromptManager === true;
+  } catch {
+    if (!changed) hidden = false;
+  }
+  await reconcile();
+  return { destroy: () => {
+    closed = true;
+    try { browser.storage.onChanged.removeListener(changedVisibility); } catch {}
+    mounted?.destroy();
+  } };
+}
+
+async function mountPromptManager(): Promise<PromptManagerHandle> {
+  const storage = new PromptOriginStorage();
+  async function readStorage<T>(key: PromptKey, fallback: T, remember = true): Promise<T> {
+    let source: PromptSnapshot;
+    try {
+      source = await storage.read(key);
+    } catch (error) {
+      // Retry the same trusted area once during initialization. A retry never
+      // treats an extension read failure as authorization to use another store.
+      if (!remember) throw error;
+      try { source = await storage.read(key); }
+      catch (retryError) {
+        if (key === STORAGE_KEYS.items) throw retryError;
+        return fallback;
+      }
+    }
+    if (remember) storage.remember(key, source);
+    return source.source === 'absent' ? fallback : source.value as T;
+  }
+  const writeStorage = (key: PromptKey, value: unknown, expected?: PromptSnapshot) =>
+    storage.write(key, value, expected);
+  let destroyed = false;
+  let unsubscribeAnnouncement: (() => void) | undefined;
   let stopPromptMountGuard: (() => void) | null = null;
   let mountedTrigger: HTMLElement | null = null;
   let mountedPanel: HTMLElement | null = null;
   let marked!: typeof MarkedFn;
   try {
-    // Check if the prompt manager should be hidden.
-    let pmHiddenByUser = false;
     let promptInsertOnClick = false;
-
-    try {
-      const result = await browser.storage.sync.get({ gvHidePromptManager: false });
-      pmHiddenByUser = result?.gvHidePromptManager === true;
-    } catch (error) {
-      pmLogger.warn(
-        'Failed to check hide prompt manager setting, continuing with default behavior',
-        { error },
-      );
-    }
 
     try {
       const result = await browser.storage.sync.get({
@@ -527,54 +562,6 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
       pmLogger.warn('Failed to check prompt click mode setting, falling back to copy behavior', {
         error,
       });
-    }
-
-    if (pmHiddenByUser) {
-      pmLogger.info('Prompt Manager is hidden by user settings');
-      return { destroy: () => {} };
-    }
-
-    // Monkey patch console.warn to suppress KaTeX quirks mode warning in content script
-    const originalWarn = console.warn;
-    console.warn = function (...args) {
-      const message = args[0];
-      if (
-        typeof message === 'string' &&
-        (message.includes("KaTeX doesn't work in quirks mode") ||
-          message.includes('unicodeTextInMathMode') ||
-          message.includes('LaTeX-incompatible input and strict mode'))
-      ) {
-        return;
-      }
-      return originalWarn.apply(console, args);
-    };
-
-    // Migrate data from localStorage to chrome.storage.local (one-time migration)
-    try {
-      const keysToMigrate = [
-        STORAGE_KEYS.items,
-        STORAGE_KEYS.locked,
-        STORAGE_KEYS.position,
-        STORAGE_KEYS.triggerPos,
-      ];
-
-      const migrationResult = await migrateFromLocalStorage(keysToMigrate, promptStorageService, {
-        deleteAfterMigration: false, // Keep localStorage as backup
-        skipExisting: true, // Skip if already migrated
-      });
-
-      if (migrationResult.migratedKeys.length > 0) {
-        pmLogger.info('Migrated prompt data from localStorage to chrome.storage.local', {
-          migratedKeys: migrationResult.migratedKeys,
-        });
-      }
-
-      if (migrationResult.errors.length > 0) {
-        pmLogger.warn('Some keys failed to migrate', { errors: migrationResult.errors });
-      }
-    } catch (migrationError) {
-      pmLogger.error('Migration failed, continuing with current storage', { migrationError });
-      // Continue even if migration fails - data will still work from current storage
     }
 
     // Dynamic imports to prevent side effects on unsupported pages
@@ -603,6 +590,9 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
 
     // Prevent duplicate injection
     if (document.getElementById(ID.trigger)) return { destroy: () => {} };
+
+    // A failed read must never become an editable empty list.
+    let items: PromptItem[] = await readStorage<PromptItem[]>(STORAGE_KEYS.items, []);
 
     // Trigger button
     const trigger = createEl('button', 'gv-pm-trigger');
@@ -755,8 +745,9 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
       versionBadge.classList.toggle('gv-pm-version--unread', unread);
     }
     void import('../announcement/service').then((svc) => {
-      void svc.refreshSnapshot().then((snap) => applyVersionUnread(snap.hasUnread));
-      svc.subscribe(() => applyVersionUnread(svc.getLastSnapshot().hasUnread));
+      if (destroyed) return;
+      void svc.refreshSnapshot().then((snap) => { if (!destroyed) applyVersionUnread(snap.hasUnread); });
+      unsubscribeAnnouncement = svc.subscribe(() => applyVersionUnread(svc.getLastSnapshot().hasUnread));
     });
 
     // Theme toggle
@@ -1178,12 +1169,10 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
     };
     document.addEventListener('click', onFavoritesOutsideClick, true);
     document.addEventListener('keydown', onFavoritesKeydown, true);
-    window.addEventListener('resize', () => {
-      if (favoritesOpen) positionFavoritesPopover();
-    });
+    const repositionFavorites = () => { if (favoritesOpen) positionFavoritesPopover(); };
+    window.addEventListener('resize', repositionFavorites);
 
     // State
-    let items: PromptItem[] = await readStorage<PromptItem[]>(STORAGE_KEYS.items, []);
     let open = false;
     let selectedTags: Set<string> = new Set<string>();
     let locked = !!(await readStorage<boolean>(STORAGE_KEYS.locked, false));
@@ -1191,7 +1180,10 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
     let dragging = false;
     let dragOffset = { x: 0, y: 0 };
     let draggingTrigger = false;
-    let editingId: string | null = null;
+    let editingItem: PromptItem | null = null;
+    let editingOrigin: PromptSnapshot | undefined;
+    let panelDragOrigin: PromptSnapshot | undefined;
+    let triggerDragOrigin: PromptSnapshot | undefined;
     let expandedItems: Set<string> = new Set<string>(); // Track expanded prompt items
     let viewMode: PMViewMode = 'compact';
 
@@ -1483,7 +1475,7 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
       const selectedTagList = Array.from(selectedTags);
       const filtered = items.filter((it) => {
         const okTag =
-          selectedTagList.length === 0 || selectedTagList.every((t) => it.tags.includes(t));
+          selectedTagList.length === 0 || selectedTagList.every((t) => (it.tags ?? []).includes(t));
         if (!okTag) return false;
         if (!q) return true;
         // Include the user-authored name so searching for the label shown in
@@ -1491,7 +1483,7 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
         // doesn't contain that string.
         return (
           it.text.toLowerCase().includes(q) ||
-          it.tags.some((t) => t.includes(q)) ||
+          (it.tags ?? []).some((t) => t.includes(q)) ||
           (it.name ? it.name.toLowerCase().includes(q) : false)
         );
       });
@@ -1636,11 +1628,12 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
           ).join(', ');
           addForm.classList.remove('gv-hidden');
           (addForm.querySelector('.gv-pm-input-name') as HTMLInputElement).focus();
-          editingId = it.id;
+          editingItem = it;
+          editingOrigin = storage.snapshot(STORAGE_KEYS.items);
         });
         const bottom = createEl('div', 'gv-pm-bottom');
         const meta = createEl('div', 'gv-pm-item-meta');
-        for (const t of it.tags) {
+        for (const t of it.tags ?? []) {
           const chip = createEl('span', 'gv-pm-chip');
           chip.textContent = t;
           chip.addEventListener('click', () => {
@@ -1698,6 +1691,7 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
             const t = ev.target as HTMLElement;
             if (!t.closest('.gv-pm-confirm')) cleanup();
           };
+          const deleteOrigin = storage.snapshot(STORAGE_KEYS.items);
           const onKey = (ev: KeyboardEvent) => {
             if (ev.key === 'Escape') cleanup();
           };
@@ -1709,8 +1703,18 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
           });
           yes.addEventListener('click', async (ev) => {
             ev.stopPropagation();
-            items = items.filter((x) => x.id !== it.id);
-            await writeStorage(STORAGE_KEYS.items, items);
+            if (deleteOrigin?.source !== storage.snapshot(STORAGE_KEYS.items)?.source ||
+                items.filter(row => row.id === it.id).length !== 1 ||
+                JSON.stringify(items.find(row => row.id === it.id)) !== JSON.stringify(it)) {
+              setNotice(i18n.t('pm_save_failed'), 'err'); cleanup(); return;
+            }
+            const next = items.filter((x) => x.id !== it.id);
+            if (!(await writeStorage(STORAGE_KEYS.items, next))) {
+              setNotice(i18n.t('pm_save_failed'), 'err');
+              cleanup();
+              return;
+            }
+            items = next;
             cleanup();
             renderTags();
             renderList();
@@ -1748,18 +1752,7 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
     const PANEL_EXIT_MS = 180;
     let panelHideTimer: number | null = null;
 
-    function openPanel(): void {
-      open = true;
-      if (panelHideTimer !== null) {
-        window.clearTimeout(panelHideTimer);
-        panelHideTimer = null;
-      }
-      panel.classList.remove('gv-pm-closing');
-      panel.classList.remove('gv-hidden');
-      trigger.setAttribute('aria-expanded', 'true');
-      // Refresh the favorites listing every time the panel comes back up
-      // so stars added while it was closed show immediately.
-      void favoritesSidebar.refresh();
+    function applyPanelPosition(): void {
       if (locked && savedPos) {
         // Clamp the saved position to the current viewport. Without this, a
         // panel pinned on a wider screen renders past the edge after the user
@@ -1778,6 +1771,21 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
         panel.style.left = `${pos.left}px`;
         panel.style.top = `${pos.top}px`;
       }
+    }
+
+    function openPanel(): void {
+      open = true;
+      if (panelHideTimer !== null) {
+        window.clearTimeout(panelHideTimer);
+        panelHideTimer = null;
+      }
+      panel.classList.remove('gv-pm-closing');
+      panel.classList.remove('gv-hidden');
+      trigger.setAttribute('aria-expanded', 'true');
+      // Refresh the favorites listing every time the panel comes back up
+      // so stars added while it was closed show immediately.
+      void favoritesSidebar.refresh();
+      applyPanelPosition();
       requestAnimationFrame(syncTagScrollHint);
     }
 
@@ -1897,6 +1905,7 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
 
     function beginDrag(ev: PointerEvent): void {
       if (locked) return;
+      panelDragOrigin = storage.snapshot(STORAGE_KEYS.position);
       dragging = true;
       const rect = panel.getBoundingClientRect();
       dragOffset = { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
@@ -1909,8 +1918,9 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
       if (!dragging) return;
       dragging = false;
       const rect = panel.getBoundingClientRect();
-      savedPos = { left: rect.left, top: rect.top };
-      await writeStorage(STORAGE_KEYS.position, savedPos);
+      const next = { left: rect.left, top: rect.top };
+      if (panelDragOrigin && await writeStorage(STORAGE_KEYS.position, next, panelDragOrigin)) savedPos = next;
+      else { onReposition(); setNotice(i18n.t('pm_save_failed'), 'err'); }
     }
 
     function onDragMove(ev: PointerEvent): void {
@@ -1998,16 +2008,22 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
     lockBtn.addEventListener('click', async (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      locked = !locked;
-      await writeStorage(STORAGE_KEYS.locked, locked);
+      const nextLocked = !locked;
+      const positionSource = storage.snapshot(STORAGE_KEYS.position);
+      if (!await writeStorage(STORAGE_KEYS.locked, nextLocked)) {
+        setNotice(i18n.t('pm_save_failed'), 'err');
+        return;
+      }
+      locked = nextLocked;
       applyLockUI();
       try {
         (ev.currentTarget as HTMLButtonElement)?.blur?.();
       } catch {}
       if (locked) {
         const rect = panel.getBoundingClientRect();
-        savedPos = { left: rect.left, top: rect.top };
-        await writeStorage(STORAGE_KEYS.position, savedPos);
+        const next = { left: rect.left, top: rect.top };
+        if (positionSource && await writeStorage(STORAGE_KEYS.position, next, positionSource)) savedPos = next;
+        else setNotice(i18n.t('pm_save_failed'), 'err');
       } else {
         onReposition();
       }
@@ -2024,6 +2040,7 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
     let triggerWasDragged = false;
     trigger.addEventListener('pointerdown', (ev: PointerEvent) => {
       if (typeof ev.button === 'number' && ev.button !== 0) return;
+      triggerDragOrigin = storage.snapshot(STORAGE_KEYS.triggerPos);
       draggingTrigger = true;
       triggerWasDragged = false;
       triggerDragStartPos = { x: ev.clientX, y: ev.clientY };
@@ -2043,7 +2060,9 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
             triggerWasDragged = true;
             const r = parseFloat((trigger.style.right || '').replace('px', '')) || 18;
             const b = parseFloat((trigger.style.bottom || '').replace('px', '')) || 18;
-            await writeStorage(STORAGE_KEYS.triggerPos, { right: r, bottom: b });
+            if (!triggerDragOrigin || !await writeStorage(STORAGE_KEYS.triggerPos, { right:r, bottom:b }, triggerDragOrigin)) {
+              setNotice(i18n.t('pm_save_failed'), 'err');
+            }
           }
         }
         triggerDragStartPos = null;
@@ -2064,6 +2083,39 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
       langSel.setAttribute('aria-label', i18n.t('language'));
       refreshUITexts();
     });
+    const revisions = new Map<PromptKey, number>();
+    async function refreshSource(key: PromptKey): Promise<void> {
+      const revision = (revisions.get(key) ?? 0) + 1;
+      revisions.set(key, revision);
+      let current: PromptSnapshot;
+      try { current = await storage.read(key); } catch { return; }
+      if (destroyed || revisions.get(key) !== revision) return;
+      storage.remember(key, current);
+      if (key === STORAGE_KEYS.items) {
+        items = (current.value as PromptItem[] | undefined) ?? [];
+        renderTags(); renderList();
+      } else if (key === STORAGE_KEYS.locked) {
+        locked = current.value === true; applyLockUI();
+        if (open && !dragging) applyPanelPosition();
+      } else if (key === STORAGE_KEYS.position) {
+        savedPos = (current.value as PanelPosition | undefined) ?? null;
+        if (open && !dragging) applyPanelPosition();
+      } else if (!draggingTrigger) {
+        const pos = current.value as TriggerPosition | undefined;
+        if (pos) {
+          trigger.style.bottom = Math.max(6, Math.round(pos.bottom)) + 'px';
+          trigger.style.right = Math.max(6, Math.round(pos.right)) + 'px';
+          constrainTriggerPosition();
+        } else placeTriggerNextToHost();
+      }
+    }
+    const hostChange = (event: StorageEvent) => {
+      if (event.storageArea !== localStorage) return;
+      for (const key of promptKeys) {
+        if (event.key === null || event.key === key) void refreshSource(key);
+      }
+    };
+    window.addEventListener('storage', hostChange);
     // Other settings keep their existing storage path.
     const storageChangeHandler = (
       changes: Record<string, browser.Storage.StorageChange>,
@@ -2071,21 +2123,6 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
     ) => {
       if (area === 'sync' && changes[StorageKeys.TEXT_HIGHLIGHTS_ENABLED] &&
           favoritesOpen && secondaryPane === 'highlights') void loadHighlights();
-      // Handle hide prompt manager setting changes
-      if (area === 'sync' && changes?.gvHidePromptManager) {
-        const shouldHide = changes.gvHidePromptManager.newValue === true;
-        pmHiddenByUser = shouldHide;
-        pmLogger.info('Hide prompt manager setting changed', { shouldHide });
-        if (shouldHide) {
-          // Hide trigger and panel
-          trigger.style.display = 'none';
-          panel.classList.add('gv-hidden');
-          open = false;
-        } else {
-          // Show trigger
-          trigger.style.display = '';
-        }
-      }
       if (area === 'sync' && changes[StorageKeys.PROMPT_INSERT_ON_CLICK]) {
         promptInsertOnClick = changes[StorageKeys.PROMPT_INSERT_ON_CLICK].newValue === true;
       }
@@ -2097,16 +2134,8 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
           renderList();
         }
       }
-      // Handle prompt data changes from cloud sync (local storage)
-      if (area === 'local' && changes?.gvPromptItems) {
-        pmLogger.info('Prompt data changed in chrome.storage.local, reloading...');
-        const newItems = changes.gvPromptItems.newValue;
-        if (Array.isArray(newItems)) {
-          items = newItems;
-          renderTags();
-          renderList();
-          setNotice(i18n.t('syncSuccess') || 'Synced', 'ok');
-        }
+      if (area === 'local') {
+        for (const key of promptKeys) if (changes[key]) void refreshSource(key);
       }
     };
 
@@ -2117,7 +2146,7 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
     addBtn.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      editingId = null;
+      editingItem = null;
       // Reset every field before opening. Without this, state from a cancelled
       // edit (especially the optional name, which sits at the top and is easy
       // to overlook) would leak into the new prompt.
@@ -2179,7 +2208,7 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
       (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        editingId = null;
+        editingItem = null;
         addForm.classList.add('gv-hidden');
       },
     );
@@ -2191,13 +2220,19 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
       const tagsRaw = (addForm.querySelector('.gv-pm-input-tags') as HTMLInputElement).value;
       const tags = dedupeTags((tagsRaw || '').split(',').map((s) => s.trim()));
       if (!text.trim()) return;
+      const editingId = editingItem?.id ?? null;
       const target = editingId ? items.find((item) => item.id === editingId) : undefined;
+      if (editingItem && (editingOrigin?.source !== storage.snapshot(STORAGE_KEYS.items)?.source ||
+          items.filter(row => row.id === editingId).length !== 1 || JSON.stringify(target) !== JSON.stringify(editingItem))) {
+        setInlineHint('pm_save_failed', 'err');
+        return;
+      }
       const candidate: PromptItem = target
         ? { ...target, text, tags, updatedAt: Date.now() }
         : { id: uid(), text, tags, createdAt: Date.now() };
       if (name) candidate.name = name;
       else delete candidate.name;
-      const result = await savePrompt(items, candidate, editingId);
+      const result = await savePrompt(items, candidate, editingId, next => writeStorage(STORAGE_KEYS.items, next));
       if (result.status !== 'saved') {
         setInlineHint(
           result.status === 'duplicate' ? 'pm_duplicate' : 'pm_save_failed',
@@ -2206,7 +2241,7 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
         return;
       }
       items = result.items;
-      editingId = null;
+      editingItem = null;
       setNotice(i18n.t('pm_saved') || 'Saved', 'ok');
       (addForm.querySelector('.gv-pm-input-name') as HTMLInputElement).value = '';
       (addForm.querySelector('.gv-pm-input-text') as HTMLTextAreaElement).value = '';
@@ -2221,7 +2256,7 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
 
     async function exportPrompts() {
       try {
-        const data = await readStorage<PromptItem[]>(STORAGE_KEYS.items, []);
+        const data = await readStorage<PromptItem[]>(STORAGE_KEYS.items, [], false);
         const payload = {
           format: 'gpt-voyager.prompts.v1',
           exportedAt: new Date().toISOString(),
@@ -2246,7 +2281,7 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
       hideTransferMenu(true);
       try {
         // Read prompts
-        const prompts = await readStorage<PromptItem[]>(STORAGE_KEYS.items, []);
+        const prompts = await readStorage<PromptItem[]>(STORAGE_KEYS.items, [], false);
         const promptPayload = {
           format: 'gpt-voyager.prompts.v1',
           exportedAt: new Date().toISOString(),
@@ -2445,24 +2480,30 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
         // Merge by text equality (case-insensitive). Local fields win over
         // the import 鈥?except `name`, which we inherit from the import only
         // when the local item doesn't already have one (strictly additive).
-        const map = new Map<string, PromptItem>();
-        for (const it of items) map.set(it.text.toLowerCase(), it);
+        const next = [...items];
+        const positions = new Map(next.map((it, index) => [it.text.toLowerCase(), index]));
         for (const it of valid) {
-          const k = it.text.toLowerCase();
-          if (map.has(k)) {
-            const prev = map.get(k)!;
-            const mergedTags = dedupeTags([...(prev.tags || []), ...(it.tags || [])]);
-            prev.tags = mergedTags;
-            if (!prev.name && it.name) prev.name = it.name;
-            prev.updatedAt = Date.now();
-            map.set(k, prev);
+          const key = it.text.toLowerCase();
+          const index = positions.get(key);
+          if (index === undefined) {
+            positions.set(key, next.length);
+            next.push(it);
           } else {
-            map.set(k, it);
+            const prev = next[index];
+            next[index] = {
+              ...prev,
+              tags: dedupeTags([...(prev.tags || []), ...it.tags]),
+              ...(!prev.name && it.name ? { name: it.name } : {}),
+              updatedAt: Date.now(),
+            };
           }
         }
-
-        items = Array.from(map.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        await writeStorage(STORAGE_KEYS.items, items);
+        next.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        if (!(await writeStorage(STORAGE_KEYS.items, next))) {
+          setNotice(i18n.t('pm_save_failed'), 'err');
+          return;
+        }
+        items = next;
         setNotice(
           (i18n.t('pm_import_success') || 'Imported').replace('{count}', String(valid.length)),
           'ok',
@@ -2481,7 +2522,15 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
 
     // Return destroy function
     return {
+      setHidden: (hide) => {
+        trigger.style.display = hide ? 'none' : '';
+        if (hide) closePanel();
+      },
       destroy: () => {
+        destroyed = true;
+        unsubscribeAnnouncement?.();
+        supportPanel.dispatchEvent(new Event('gv-pm-close'));
+        window.removeEventListener('resize', repositionFavorites);
         try {
           if (panelHideTimer !== null) window.clearTimeout(panelHideTimer);
           panelHideTimer = null;
@@ -2496,7 +2545,8 @@ export async function startPromptManager(): Promise<{ destroy: () => void }> {
           window.removeEventListener('pointerup', onTriggerDragEnd);
           tagsWrap.removeEventListener('scroll', syncTagScrollHint);
 
-          chrome.storage?.onChanged?.removeListener(storageChangeHandler);
+          window.removeEventListener('storage', hostChange);
+          browser.storage.onChanged.removeListener(storageChangeHandler);
           unsubscribeLanguage();
 
           // Tear down the fast-tooltip singleton: cancel pending timer, remove

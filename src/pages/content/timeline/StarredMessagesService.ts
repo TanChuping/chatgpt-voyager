@@ -2,6 +2,8 @@
  * Service for managing starred messages across all conversations
  * Uses message passing to background script to prevent race conditions
  */
+import { matchingStarSources } from './starredLookup';
+import { beginHostStarEdit, hostStarKeys } from './hostStars';
 import { eventBus } from './EventBus';
 import type { StarredMessage, StarredMessagesData } from './starredTypes';
 
@@ -62,6 +64,7 @@ export class StarredMessagesService {
    * Add a starred message - delegated to background script
    */
   static async addStarredMessage(message: StarredMessage): Promise<void> {
+    const undo = await beginHostStarEdit(message.conversationUrl, hostStarKeys(message.conversationId, message.conversationUrl), message.turnId, 'add');
     try {
       const response = await this.sendMessage<{ ok: boolean; added: boolean }>(
         'gv.starred.add',
@@ -69,79 +72,47 @@ export class StarredMessagesService {
       );
 
       if (response.added) {
-        // Emit event for cross-component synchronization
         eventBus.emit('starred:added', {
           conversationId: message.conversationId,
           turnId: message.turnId,
         });
-
-        // Also update localStorage for backward compatibility
-        this.updateLegacyStorage(message.conversationId, message.turnId, 'add');
       }
     } catch (error) {
+      await undo();
       console.error('[StarredMessagesService] Failed to add starred message:', error);
+      throw error;
     }
   }
 
   /**
    * Remove a starred message - delegated to background script
    */
-  static async removeStarredMessage(conversationId: string, turnId: string): Promise<void> {
-    try {
-      const response = await this.sendMessage<{ ok: boolean; removed: boolean }>(
-        'gv.starred.remove',
-        { conversationId, turnId },
-      );
-
-      if (response.removed) {
-        // Emit event for cross-component synchronization
-        eventBus.emit('starred:removed', {
-          conversationId,
-          turnId,
-        });
-
-        // Also update localStorage for backward compatibility
-        this.updateLegacyStorage(conversationId, turnId, 'remove');
-      }
-    } catch (error) {
-      console.error('[StarredMessagesService] Failed to remove starred message:', error);
+  static async removeStarredMessage(conversationId: string, turnId: string, conversationUrl?: string): Promise<void> {
+    const url = conversationUrl ?? location.href;
+    const all = await this.sendMessage<{ ok: boolean; data: StarredMessagesData }>('gv.starred.getAll');
+    const sources = matchingStarSources(all.data, conversationId, url, turnId);
+    const keysByOrigin = new Map<string, Set<string>>();
+    for (const [bucket, sourceUrl] of [[conversationId, url], ...sources]) {
+      const origin = new URL(sourceUrl, url).origin;
+      const keys = keysByOrigin.get(origin) ?? new Set<string>();
+      for (const key of hostStarKeys(bucket, sourceUrl)) keys.add(key);
+      keysByOrigin.set(origin, keys);
     }
-  }
-
-  /**
-   * Update legacy localStorage format for backward compatibility
-   * This ensures TimelineManager's storage event listener works
-   */
-  private static updateLegacyStorage(
-    conversationId: string,
-    turnId: string,
-    action: 'add' | 'remove',
-  ): void {
+    const restore: (() => Promise<void>)[] = [];
     try {
-      const key = `gptTimelineStars:${conversationId}`;
-      const raw = localStorage.getItem(key);
-      let ids: string[] = [];
-
-      if (raw) {
-        try {
-          ids = JSON.parse(raw);
-          if (!Array.isArray(ids)) ids = [];
-        } catch {
-          ids = [];
-        }
+      // The popup can address an already-open tab at each proven origin.
+      // A content tab without access to another origin fails conservatively.
+      for (const [origin, keys] of keysByOrigin) {
+        restore.push(await beginHostStarEdit(origin, [...keys], turnId, 'remove'));
       }
-
-      if (action === 'add') {
-        if (!ids.includes(turnId)) {
-          ids.push(turnId);
-        }
-      } else {
-        ids = ids.filter((id) => id !== turnId);
-      }
-
-      localStorage.setItem(key, JSON.stringify(ids));
+      const response = await this.sendMessage<{ ok: boolean; removed: boolean }>(
+        'gv.starred.remove', { conversationId, turnId, conversationUrl: url, sources },
+      );
+      if (response.removed) eventBus.emit('starred:removed', { conversationId, turnId });
     } catch (error) {
-      console.debug('[StarredMessagesService] Failed to update legacy storage:', error);
+      await Promise.allSettled(restore.reverse().map(undo => undo()));
+      console.error('[StarredMessagesService] Failed to remove starred message:', error);
+      throw error;
     }
   }
 
@@ -167,27 +138,4 @@ export class StarredMessagesService {
     return allMessages.sort((a, b) => b.starredAt - a.starredAt);
   }
 
-  /**
-   * Merge legacy conversation IDs into the current stable conversation ID.
-   */
-  static async reconcileConversationIds(
-    targetConversationId: string,
-    sourceConversationIds: string[],
-    conversationUrl: string,
-  ): Promise<StarredMessage[]> {
-    try {
-      const response = await this.sendMessage<{ ok: boolean; messages: StarredMessage[] }>(
-        'gv.starred.reconcileConversationIds',
-        {
-          targetConversationId,
-          sourceConversationIds,
-          conversationUrl,
-        },
-      );
-      return response.messages || [];
-    } catch (error) {
-      console.error('[StarredMessagesService] Failed to reconcile starred messages:', error);
-      return [];
-    }
-  }
 }

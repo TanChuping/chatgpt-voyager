@@ -220,9 +220,19 @@ export function LocalTransfer() {
   }
   return (
     <main className="gv-transfer">
-      <header>
-        <img src="/icon-32.png" alt="" width="24" height="24" />
-        <span>GPT-Voyager</span>
+      <header className="gv-transfer-topbar">
+        <div className="gv-transfer-brand">
+          <img src="/icon-32.png" alt="" width="24" height="24" />
+          <span>GPT-Voyager</span>
+        </div>
+        {!review && (
+          <nav className="gv-transfer-nav" aria-label="Options navigation">
+            <a href="#local-transfer" aria-current="page">
+              {t('localTransferTitle')}
+            </a>
+            <a href="#cloud-sync">{t('cloudSyncNavEntry')}</a>
+          </nav>
+        )}
       </header>
       <h1>{t(review ? 'transferReviewTitle' : 'localTransferTitle')}</h1>
       {tab === undefined && (

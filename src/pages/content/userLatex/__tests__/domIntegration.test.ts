@@ -1,13 +1,6 @@
-/**
- * Tests that `startUserLatex` actually walks the ChatGPT bubble shape
- * that exists in 2026-05. parseSegments has its own focused tests; this
- * file is the regression guard for the selector itself — the 1.6.2-and-
- * earlier bug was a stale Gemini Voyager selector that quietly matched
- * nothing on ChatGPT, so this test would have caught it.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { startUserLatex } from '../index';
+import { parseSegments, startUserLatex, stopUserLatex } from '../index';
 
 /**
  * Build a synthetic ChatGPT user-message bubble. We mirror the live DOM as
@@ -54,71 +47,25 @@ describe('startUserLatex DOM integration', () => {
   });
 
   afterEach(() => {
+    stopUserLatex();
     document.body.innerHTML = '';
   });
 
-  it('renders inline math inside a real-shaped user bubble', () => {
-    const leaf = mountUserBubble('Solve $E=mc^2$ for me.');
+  it('renders each user bubble once with copyable source, keeping other content untouched', () => {
+    const source = 'Solve $E=mc^2$ for me.';
+    const inline = mountUserBubble(source);
+    const display = mountUserBubble('Result: $$x^2$$');
+    const plain = mountUserBubble('plain question');
+    const assistant = mountAssistantBubble('native answer $a+b$');
     startUserLatex();
-
-    expect(leaf.dataset.userLatexProcessed).toBe('1');
-    expect(leaf.dataset.userLatexOriginal).toBe('Solve $E=mc^2$ for me.');
-    // KaTeX renders into elements carrying the `katex` class — quick
-    // structural check without binding to specific markup KaTeX may revise.
-    expect(leaf.querySelector('.katex')).not.toBeNull();
-    expect(leaf.querySelector('.gv-user-latex-inline')).not.toBeNull();
-  });
-
-  it('renders display math', () => {
-    const leaf = mountUserBubble('Result: $$\\int_0^1 x^2 dx = 1/3$$');
+    expect(inline.dataset.userLatexOriginal).toBe(source);
+    expect(inline.querySelector('.gv-user-latex-inline annotation[encoding="application/x-tex"]')?.textContent).toBe('E=mc^2');
+    expect(display.querySelector('.gv-user-latex-display')).not.toBeNull();
+    expect(assistant.innerHTML).toBe('native answer $a+b$');
+    expect(plain.innerHTML).toBe('plain question');
+    const rendered = inline.innerHTML;
     startUserLatex();
-    expect(leaf.querySelector('.gv-user-latex-display')).not.toBeNull();
-  });
-
-  it('keeps the x-tex annotation so the rendered formula stays copyable', () => {
-    // Regression: rendering with output:"html" dropped the MathML annotation,
-    // so clicking / selecting a rendered user formula copied nothing — there
-    // was no TeX source left in the DOM to recover.
-    const leaf = mountUserBubble('Solve $E=mc^2$ please.');
-    startUserLatex();
-
-    const annotation = leaf.querySelector('annotation[encoding="application/x-tex"]');
-    expect(annotation).not.toBeNull();
-    expect(annotation?.textContent).toBe('E=mc^2');
-  });
-
-  it('marks a non-math user bubble as processed without mutating content', () => {
-    const leaf = mountUserBubble('Just a plain question, no math here.');
-    startUserLatex();
-    expect(leaf.dataset.userLatexProcessed).toBe('1');
-    // No KaTeX node should have been injected
-    expect(leaf.querySelector('.katex')).toBeNull();
-    // Original text preserved
-    expect(leaf.textContent).toBe('Just a plain question, no math here.');
-  });
-
-  it('does NOT touch assistant bubbles', () => {
-    const leaf = mountAssistantBubble('Here is $a^2 + b^2$ as the answer.');
-    startUserLatex();
-    expect(leaf.dataset.userLatexProcessed).toBeUndefined();
-    expect(leaf.querySelector('.gv-user-latex-inline')).toBeNull();
-  });
-
-  it('skips re-processing an already-processed leaf', () => {
-    const leaf = mountUserBubble('$x+y$');
-    startUserLatex();
-    const firstHtml = leaf.innerHTML;
-    // Calling startUserLatex again should not double-render
-    startUserLatex();
-    expect(leaf.innerHTML).toBe(firstHtml);
-  });
-
-  it('handles multiple user bubbles in one pass', () => {
-    const a = mountUserBubble('first $x^2$');
-    const b = mountUserBubble('second $y^2$');
-    startUserLatex();
-    expect(a.querySelector('.katex')).not.toBeNull();
-    expect(b.querySelector('.katex')).not.toBeNull();
+    expect(inline.innerHTML).toBe(rendered);
   });
 
   it('picks up bubbles added later via MutationObserver', async () => {
@@ -133,4 +80,21 @@ describe('startUserLatex DOM integration', () => {
       vi.useRealTimers();
     }
   });
+});
+
+it('recognizes math beside currency and distinguishes unmatched inline and display boundaries', () => {
+  const text = 'Price $3.50$ or $5M or $20 then ';
+  expect(parseSegments(text + '$2x+1$ and $$y$$')).toEqual([
+    { kind: 'text', value: text },
+    { kind: 'math', value: '2x+1', display: false },
+    { kind: 'text', value: ' and ' },
+    { kind: 'math', value: 'y', display: true },
+  ]);
+  expect(parseSegments('$x + $$y$$')).toEqual([
+    { kind: 'text', value: '$x + ' }, { kind: 'math', value: 'y', display: true },
+  ]);
+  expect(parseSegments('')).toEqual([]);
+  for (const input of ['Costs $100 and $200', 'only $one dollar', 'only $$unclosed']) {
+    expect(parseSegments(input)).toEqual([{ kind: 'text', value: input }]);
+  }
 });

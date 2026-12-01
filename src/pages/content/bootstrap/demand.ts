@@ -1,3 +1,4 @@
+import { findNativeAssistantActions } from '../shared/nativeAssistantActions';
 import {
   extractChatGptConversationIdFromUrl,
   findConversationHeaderActions,
@@ -298,9 +299,9 @@ export function createBusinessDemandRouter(
 
     if (
       !emitted.has('response-action') &&
-      matchingElements(root, RESPONSE_COPY_ACTION_SELECTOR).some(
+      (matchingElements(root, RESPONSE_COPY_ACTION_SELECTOR).some(
         (button) => getTurnRole(button) === 'assistant',
-      )
+      ) || (isQueryableNode(root) && findNativeAssistantActions(root).length > 0))
     ) {
       emit('response-action');
     }
@@ -353,11 +354,12 @@ export function createBusinessDemandRouter(
       observer = new MutationObserver((records) => {
         if (!started) return;
         for (const record of records) {
+          if (record.type === 'attributes' && record.target instanceof HTMLElement && record.target.dataset.appShellActivePage === 'true') inspectCandidates(record.target);
           for (const node of record.addedNodes) inspectCandidates(node);
         }
       });
       const observationRoot = document.body || document.documentElement;
-      if (observationRoot) observer.observe(observationRoot, { childList: true, subtree: true });
+      if (observationRoot) observer.observe(observationRoot, { childList: true, subtree: true, attributeFilter: ['data-app-shell-active-page'] });
 
       document.addEventListener('mouseup', onMouseUp, true);
       document.addEventListener('keyup', onKeyUp, true);

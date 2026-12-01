@@ -1,3 +1,4 @@
+import { updatePlainTextRecovery } from '../../../background/plainTextRecovery';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 interface ClipboardPayload {
@@ -124,6 +125,9 @@ describe('plain text input mode', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
+    Object.defineProperty(chrome.runtime, 'sendMessage', { configurable: true, value: vi.fn(async message => ({
+      ok: await updatePlainTextRecovery(message.payload),
+    })) });
     vi.useFakeTimers();
     cleanup = null;
     document.head.innerHTML = '';
@@ -728,6 +732,60 @@ describe('plain text input mode', () => {
     expect(receivedText).toEqual(['caption kept with file']);
   });
 
+  it.each(['together', 'URL first', 'marker first'] as const)('keeps unsent texts on retained pages with changes %s', async (order) => {
+    const page = (active: boolean, text: string) => `<main data-app-shell-active-page="${active}">
+      <form data-type="unified-composer"><div data-testid="composer"><div><div contenteditable="true" role="textbox">${text}</div></div>
+      <button data-testid="send-button"></button></div></form></main>`;
+    document.body.innerHTML = page(true, 'A draft') + page(false, 'B draft');
+    history.pushState({}, '', '/c/A');
+    const [a, b] = Array.from(document.querySelectorAll('main'));
+    for (const root of [a, b]) installPasteTransaction(root.querySelector('[contenteditable]')!, root.querySelector('button')!);
+    const { startPlainTextInput } = await import('../index');
+    cleanup = await startPlainTextInput();
+    async function switchPage(from: HTMLElement, to: HTMLElement, route: string) {
+      if (order !== 'marker first') history.pushState({}, '', route);
+      if (order === 'URL first') await advance(120);
+      from.dataset.appShellActivePage = 'false';
+      to.dataset.appShellActivePage = 'true';
+      if (order === 'marker first') {
+        await advance(120);
+        history.pushState({}, '', route);
+      }
+      await advance(100);
+    }
+    const ta = a.querySelector('textarea')!;
+    expect(ta.value).toBe('A draft');
+    expect(b.querySelector('textarea')).toBeNull();
+    ta.value = 'new unsynced A';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    await switchPage(a, b, '/c/B');
+    const tb = b.querySelector('textarea')!;
+    expect(tb.value).toBe('B draft');
+    tb.value = 'new unsynced B';
+    tb.dispatchEvent(new Event('input', { bubbles: true }));
+    await switchPage(b, a, '/c/A');
+    expect(a.querySelector('textarea')!.value).toBe('new unsynced A');
+    expect(b.querySelector('[contenteditable]')!.textContent).toBe('B draft');
+    const result = cleanup();
+    await vi.runAllTimersAsync();
+    await result;
+    cleanup = null;
+    expect(a.querySelector('[contenteditable]')!.textContent).toBe('new unsynced A');
+    const writes = vi.mocked(chrome.storage.local.set).mock.calls as unknown as [Record<string, Record<string, {routeKey:string;text:string}>>][];
+    expect(writes.flatMap(([value]) => Object.values(value.gvPlainTextInputRecoveryV1 ?? {})))
+      .toContainEqual(expect.objectContaining({ routeKey: '/c/B', text: 'new unsynced B' }));
+  });
+
+  it('attaches once when the first active shell mounts after startup', async () => {
+    const { startPlainTextInput } = await import('../index');
+    cleanup = await startPlainTextInput();
+    const { editor } = mountComposer('hydrated draft');
+    editor.closest('form')!.dataset.appShellActivePage = 'true';
+    await advance(0);
+    expect(document.querySelectorAll('textarea')).toHaveLength(1);
+    expect(document.querySelector('textarea')!.value).toBe('hydrated draft');
+  });
+
   it('does not carry an unsent draft across conversation routes', async () => {
     mountComposer('old conversation draft');
     const { startPlainTextInput } = await import('../index');
@@ -748,8 +806,9 @@ describe('plain text input mode', () => {
     expect(newTextarea.value).toBe('');
   });
 
-  it('does not carry a draft when ChatGPT reuses the same editor across routes', async () => {
+  it.each([false, true])('does not carry a draft when ChatGPT reuses the same editor across routes (marked page %s)', async (marked) => {
     const { editor, button } = mountComposer('old conversation draft');
+    if (marked) editor.closest('form')!.dataset.appShellActivePage = 'true';
     installPasteTransaction(editor, button);
     const { startPlainTextInput } = await import('../index');
     cleanup = await startPlainTextInput();
@@ -835,6 +894,25 @@ describe('plain text input mode', () => {
     ).toBe('');
   });
 
+  it('preserves queued text when stopped before the first native send click', async () => {
+    const { editor, button } = mountComposer();
+    installPasteTransaction(editor, button);
+    const clicked = vi.fn();
+    button.addEventListener('click', clicked);
+    const { startPlainTextInput } = await import('../index');
+    cleanup = await startPlainTextInput();
+    const textarea = document.querySelector<HTMLTextAreaElement>('textarea[data-gv-plain-text-input]')!;
+    textarea.value = 'queued but never sent';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const result = cleanup();
+    await vi.runAllTimersAsync();
+    await result;
+    cleanup = null;
+    expect(clicked).not.toHaveBeenCalled();
+    expect(editor.textContent).toBe('queued but never sent');
+  });
+
   it('restores the native editor only after flushing verified unsent text', async () => {
     const { editor, button } = mountComposer();
     const pasted = installPasteTransaction(editor, button);
@@ -857,6 +935,29 @@ describe('plain text input mode', () => {
     expect(editor.classList.contains('gv-plain-text-input-native')).toBe(false);
     expect(editor.hasAttribute('aria-hidden')).toBe(false);
     expect(editor.hasAttribute('tabindex')).toBe(false);
+  });
+
+  it('merges an unsynced draft with another tab’s subsequently committed recovery data', async () => {
+    mountComposer();
+    const key = 'gvPlainTextInputRecoveryV1';
+    let value: Record<string, unknown> = {};
+    vi.mocked(chrome.storage.local.get).mockImplementation((async () => ({ [key]: structuredClone(value) })) as typeof chrome.storage.local.get);
+    vi.mocked(chrome.storage.local.set).mockImplementation(async update => { value = structuredClone(update[key]); });
+    const { startPlainTextInput } = await import('../index');
+    cleanup = await startPlainTextInput();
+    const foreign = { createdAt: Date.now(), routeKey: '/c/B', slotKey: 'b', text: 'keep B', oldField: 17 };
+    value['/c/B\nb'] = foreign;
+    value['unknown-row'] = ['unrecognized', 9];
+    const textarea = document.querySelector<HTMLTextAreaElement>('textarea[data-gv-plain-text-input]')!;
+    textarea.value = 'new unsynced A';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    const result = cleanup();
+    await vi.runAllTimersAsync();
+    await result;
+    cleanup = null;
+    expect(value['/c/B\nb']).toEqual(foreign);
+    expect(value['unknown-row']).toEqual(['unrecognized', 9]);
+    expect(Object.values(value)).toContainEqual(expect.objectContaining({ text: 'new unsynced A' }));
   });
 
   it('persists an unsynced draft before detaching, including on a hidden page', async () => {

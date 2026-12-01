@@ -3,6 +3,8 @@
  * Mapping-walk strategy adapted from pionxzh/chatgpt-exporter (MIT).
  * https://github.com/pionxzh/chatgpt-exporter
  */
+import { extractConversationIdFromUrl } from '@/core/utils/conversationIdentity';
+
 import {
   hasCompleteConversationMapping,
   walkMapping,
@@ -81,6 +83,9 @@ export function mergeConversationPage(
   return { messages: [...incoming], replacedHead: true };
 }
 
+// Bound retained SPA history by conversation, never truncate a conversation.
+const MAX_RESIDENT_CONVERSATIONS = 8;
+
 export type CaptureListener = (convId: string, entry: CaptureEntry) => void;
 
 /**
@@ -88,6 +93,7 @@ export type CaptureListener = (convId: string, entry: CaptureEntry) => void;
  * and keeps an in-memory map for the export feature + cache primer to read.
  */
 export class ConversationCaptureService {
+  private readonly recent = new Set<string>();
   private readonly entries = new Map<string, CaptureEntry>();
   /**
    * User-facing records reconciled from the live ChatGPT page after the last
@@ -99,6 +105,21 @@ export class ConversationCaptureService {
   private readonly paged = new Map<string, PagedState>();
   private readonly listeners = new Set<CaptureListener>();
   private installed = false;
+
+  private retain(convId: string): void {
+    this.recent.delete(convId);
+    this.recent.add(convId);
+    if (this.recent.size <= MAX_RESIDENT_CONVERSATIONS) return;
+    const activeId = extractConversationIdFromUrl(location.href);
+    for (const oldId of this.recent) {
+      if (oldId === activeId) continue;
+      this.recent.delete(oldId);
+      this.entries.delete(oldId);
+      this.paged.delete(oldId);
+      this.reconciledLinear.delete(oldId);
+      break;
+    }
+  }
 
   install(): void {
     // Bridge from MAIN world (page hook) → ISOLATED world (this script) uses
@@ -169,11 +190,21 @@ export class ConversationCaptureService {
       console.warn('[GPT-Voyager] conversation parser failed', err);
       return null;
     }
+    this.retain(convId);
     const complete = hasCompleteConversationMapping(api);
     if (page && !this.paged.has(convId)) {
       this.paged.set(convId, { latest: null, older: new Map() });
     }
     if (!complete && this.isComplete(convId)) return this.entries.get(convId) ?? null;
+    const previousLatest = this.paged.get(convId)?.latest;
+    if (complete && previousLatest) {
+      // A late before-page may still arrive from the old branch. Without its
+      // matching latest page it can only be buffered, never become current.
+      const ids = new Set(linear.messages.map(message => message.messageId));
+      if (previousLatest.linear.messages.some(message => !ids.has(message.messageId))) {
+        this.paged.set(convId, { latest: null, older: new Map() });
+      }
+    }
     return this.commit(convId, api, linear, complete);
   }
 
@@ -193,6 +224,7 @@ export class ConversationCaptureService {
       console.warn('[GPT-Voyager] conversation page parser failed', err);
       return null;
     }
+    this.retain(convId);
     const state = this.paged.get(convId) ?? { latest: null, older: new Map() };
     this.paged.set(convId, state);
     if (page.kind === 'before') {
@@ -231,17 +263,12 @@ export class ConversationCaptureService {
     };
 
     const existing = this.entries.get(convId);
-    if (
-      !complete &&
-      existing?.complete &&
-      !isConversationPage(existing.api) &&
-      linear.messages.every((message) =>
-        existing.linear.messages.some((known) => known.messageId === message.messageId),
-      )
-    ) {
-      // A native tail-page replay for the same branch cannot shorten a
-      // separately verified full mapping.
-      return existing;
+    if (!complete && existing?.complete && !isConversationPage(existing.api)) {
+      const oldIds = new Set(existing.linear.messages.map(message => message.messageId));
+      if (linear.messages.every(message => oldIds.has(message.messageId))) {
+        // A replay of this full branch cannot shorten it.
+        return existing;
+      }
     }
     return this.commit(convId, api, linear, complete);
   }
@@ -261,7 +288,13 @@ export class ConversationCaptureService {
       const firstKnownId = complete ? visibleMessageIds(linear)[0] : undefined;
       const missesBeginning =
         firstKnownId && !reconciled.messages.some((message) => message.messageId === firstKnownId);
-      if (missesBeginning || isCaptureAtLeastAsFresh(reconciled, linear)) {
+      const previous = this.entries.get(convId);
+      const oldBranch = complete && previous?.complete ? visibleMessageIds(previous.linear) : [];
+      const newBranch = oldBranch.length ? visibleMessageIds(linear) : [];
+      // An unchanged prefix can be a replay preceding a DOM-only append.
+      // A different message at a shared position proves a branch change.
+      const changedBranch = newBranch.some((id, i) => i < oldBranch.length && oldBranch[i] !== id);
+      if (missesBeginning || changedBranch || isCaptureAtLeastAsFresh(reconciled, linear)) {
         this.reconciledLinear.delete(convId);
       }
     }
@@ -284,6 +317,11 @@ export class ConversationCaptureService {
    */
   isComplete(convId: string): boolean {
     return this.entries.get(convId)?.complete ?? false;
+  }
+
+  /** API source before any live-page reconciliation. */
+  getCapturedLinear(convId: string): LinearConversation | null {
+    return this.entries.get(convId)?.linear ?? null;
   }
 
   getLatest(convId: string): LinearConversation | null {
@@ -309,6 +347,7 @@ export class ConversationCaptureService {
   ): LinearConversation {
     const current = this.getLatest(convId);
     if (!options.force && current && isClearlyOlderLinear(linear, current)) return current;
+    this.retain(convId);
     this.reconciledLinear.set(convId, linear);
     return linear;
   }
@@ -321,6 +360,7 @@ export class ConversationCaptureService {
 
   /** Test-only: clear in-memory state. */
   reset(): void {
+    this.recent.clear();
     this.entries.clear();
     this.paged.clear();
     this.reconciledLinear.clear();
@@ -346,6 +386,17 @@ export class ConversationCaptureService {
     const { convId, data: convData, page } = data.payload;
     if (typeof convId !== 'string') return;
     this.ingest(convId, convData, page);
+    // The MAIN hook keeps a cold-start copy even after this listener is live.
+    // Consume only the exact delivered snapshot; a newer request may already
+    // occupy the same slot. Keys and payload shape stay unchanged, as does
+    // cold-start replay when this listener is absent.
+    try {
+      const slot = page?.kind === 'before' ? `${convId}@${page.before ?? ''}` : convId;
+      const key = 'gv-cap-' + slot;
+      if (sessionStorage.getItem(key) === JSON.stringify(data.payload)) {
+        sessionStorage.removeItem(key);
+      }
+    } catch { /* The in-memory delivery remains usable when storage is denied. */ }
   };
 }
 

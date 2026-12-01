@@ -3,11 +3,13 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { promptStorageService } from '@/core/services/StorageService';
 import { StorageKeys } from '@/core/types/common';
 
-import { type PromptItem, savePrompt } from '../savePrompt';
+import { type PromptItem, savePrompt as save } from '../savePrompt';
 
 vi.mock('@/core/services/StorageService', () => ({ promptStorageService: { set: vi.fn() } }));
 const set = vi.mocked(promptStorageService.set);
 const prompt = (id: string, text: string): PromptItem => ({ id, text, tags: [], createdAt: 1 });
+const savePrompt = (items: PromptItem[], candidate: PromptItem, id: string | null) =>
+  save(items, candidate, id, async next => (await set(StorageKeys.PROMPT_ITEMS, next)).success);
 beforeEach(() => {
   set.mockReset();
   set.mockResolvedValue({ success: true, data: undefined });

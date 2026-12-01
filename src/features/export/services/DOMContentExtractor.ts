@@ -231,6 +231,7 @@ export class DOMContentExtractor {
     // STRATEGY CHANGE: Instead of recursing through DOM (which misses Angular-rendered elements),
     // process the .markdown div directly and then search for response-elements
     const markdownDiv = messageContent.querySelector('.markdown, .markdown-main-panel');
+    const processedCode = new WeakSet<Element>();
 
     if (this.DEBUG) {
       console.log('[DOMContentExtractor] messageContent tagName:', messageContent.tagName);
@@ -249,13 +250,13 @@ export class DOMContentExtractor {
       }
 
       // First, process all direct children of markdown that are NOT response-element
-      this.processNodes(markdownDiv, htmlParts, textParts, result);
+      this.processNodes(markdownDiv, htmlParts, textParts, result, processedCode);
 
       // Note: response-element contents are processed by processNodes recursion above
     } else {
       // Fallback to old method
       if (this.DEBUG) console.log('[DOMContentExtractor] No markdown div found, using fallback');
-      this.processNodes(messageContent, htmlParts, textParts, result);
+      this.processNodes(messageContent, htmlParts, textParts, result, processedCode);
     }
 
     // Additionally, look for code blocks and tables at the element level
@@ -306,7 +307,7 @@ export class DOMContentExtractor {
       );
     altCodeBlocks.forEach((codeEl, idx) => {
       // Avoid duplicates if already processed
-      if ((codeEl as Element & { processedByGV?: boolean }).processedByGV) return;
+      if (processedCode.has(codeEl)) return;
       // Skip if inside a code-block (already handled by processNodes)
       if (codeEl.closest && codeEl.closest('code-block')) return;
       if (this.DEBUG)
@@ -315,7 +316,7 @@ export class DOMContentExtractor {
         );
       const extracted = this.extractCodeFromCodeElement(codeEl as HTMLElement);
       if (extracted.text) {
-        (codeEl as Element & { processedByGV?: boolean }).processedByGV = true;
+        processedCode.add(codeEl);
         result.hasCode = true;
         htmlParts.push(extracted.html);
         textParts.push(`\n${extracted.text}\n`);
@@ -325,10 +326,7 @@ export class DOMContentExtractor {
 
     result.html = htmlParts.join('\n');
     // Clean up multiple newlines but preserve intentional spacing
-    let combinedText = textParts
-      .join('')
-      .replace(/\n{3,}/g, '\n\n') // Max 2 consecutive newlines
-      .trim();
+    let combinedText = textParts.join('').trim();
     // Last-chance fallback: if no structured text captured, use plain innerText
     if (!combinedText) {
       const fallbackContainer =
@@ -356,6 +354,7 @@ export class DOMContentExtractor {
     htmlParts: string[],
     textParts: string[],
     flags: Pick<ExtractedContent, 'hasImages' | 'hasFormulas' | 'hasTables' | 'hasCode'>,
+    processedCode: WeakSet<Element>,
   ): void {
     const children = Array.from(container.childNodes);
     if (this.DEBUG)
@@ -370,7 +369,7 @@ export class DOMContentExtractor {
     if (shadowRoot) {
       if (this.DEBUG)
         console.log('[DOMContentExtractor] Found Shadow DOM! Processing shadow children');
-      this.processNodes(shadowRoot as unknown as Element, htmlParts, textParts, flags);
+      this.processNodes(shadowRoot as unknown as Element, htmlParts, textParts, flags, processedCode);
     }
 
     for (const node of children) {
@@ -440,7 +439,7 @@ export class DOMContentExtractor {
         const codeElement = child.querySelector<HTMLElement>(':scope > code');
         if (codeElement) {
           const extracted = this.extractCodeFromCodeElement(codeElement);
-          (codeElement as Element & { processedByGV?: boolean }).processedByGV = true;
+          processedCode.add(codeElement);
           flags.hasCode = true;
           htmlParts.push(extracted.html);
           textParts.push(`\n${extracted.text}\n`);
@@ -448,12 +447,12 @@ export class DOMContentExtractor {
         }
       }
 
-      // Code block (check for nested code-block first)
-      const codeBlock = child.querySelector('code-block');
-      if (tagName === 'code-block' || child.classList.contains('code-block') || codeBlock) {
-        if (this.DEBUG) console.log('[DOMContentExtractor] Found code block!');
-        const elementToExtract = (codeBlock || child) as HTMLElement;
-        const codeContent = this.extractCodeBlock(elementToExtract);
+      if (tagName === 'code-block' || child.classList.contains('code-block') || child.matches('[data-test-id="code-content"]')) {
+        const inlineCode = child.matches('[data-test-id="code-content"]');
+        const codeContent = inlineCode
+          ? this.extractCodeFromCodeElement(child as HTMLElement)
+          : this.extractCodeBlock(child as HTMLElement);
+        if (inlineCode) processedCode.add(child);
         if (this.DEBUG) console.log('[DOMContentExtractor] Code content:', codeContent.text);
         if (codeContent.text) {
           flags.hasCode = true;
@@ -463,12 +462,10 @@ export class DOMContentExtractor {
         continue;
       }
 
-      // Table block (check for nested table-block first)
-      const tableBlock = child.querySelector('table-block');
-      if (tagName === 'table-block' || tableBlock || child.querySelector('table')) {
-        if (this.DEBUG) console.log('[DOMContentExtractor] Found table block!');
-        const elementToExtract = (tableBlock || child) as HTMLElement;
-        const tableContent = this.extractTable(elementToExtract);
+      // Ancestors may contain prose and several tables. Consume a table only
+      // at its own position in the traversal.
+      if (tagName === 'table' || tagName === 'table-block') {
+        const tableContent = this.extractTable(child as HTMLElement);
         if (this.DEBUG) console.log('[DOMContentExtractor] Table content:', tableContent.text);
         if (tableContent.text) {
           // Only add if table was successfully extracted
@@ -600,7 +597,7 @@ export class DOMContentExtractor {
 
       // Lists
       if (tagName === 'ul' || tagName === 'ol') {
-        const listContent = this.extractList(child as HTMLElement);
+        const listContent = this.extractList(child as HTMLElement, processedCode);
         if (listContent.hasFormulas) flags.hasFormulas = true;
         if (listContent.hasCode) flags.hasCode = true;
         htmlParts.push(listContent.html);
@@ -622,7 +619,7 @@ export class DOMContentExtractor {
         if (this.DEBUG)
           console.log('[DOMContentExtractor] Recursing into container:', tagName, child.className);
         // Recursively process children instead of extracting text directly
-        this.processNodes(child, htmlParts, textParts, flags);
+        this.processNodes(child, htmlParts, textParts, flags, processedCode);
         continue;
       }
 
@@ -925,6 +922,7 @@ export class DOMContentExtractor {
    */
   private static extractList(
     element: HTMLElement,
+    processedCode: WeakSet<Element>,
     depth: number = 0,
   ): { html: string; text: string; hasFormulas: boolean; hasCode: boolean } {
     const isOrdered = element.tagName === 'OL';
@@ -971,7 +969,7 @@ export class DOMContentExtractor {
           const child = node as HTMLElement;
           if (child.tagName === 'UL' || child.tagName === 'OL') {
             flushProse();
-            const nested = this.extractList(child, depth + 1);
+            const nested = this.extractList(child, processedCode, depth + 1);
             if (nested.hasFormulas) hasFormulas = true;
             if (nested.hasCode) hasCode = true;
             if (nested.text) {
@@ -986,7 +984,7 @@ export class DOMContentExtractor {
             if (codeElement) {
               flushProse();
               const extracted = this.extractCodeFromCodeElement(codeElement);
-              (codeElement as Element & { processedByGV?: boolean }).processedByGV = true;
+              processedCode.add(codeElement);
               ensureItemMarker();
               hasCode = true;
               textLines.push(

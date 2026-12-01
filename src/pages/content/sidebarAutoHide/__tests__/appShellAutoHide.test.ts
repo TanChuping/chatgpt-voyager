@@ -69,12 +69,45 @@ describe('sidebar auto-hide on the 2026-09 app shell', () => {
     document.body.innerHTML = '';
   });
 
+  it('keeps the sidebar available while the folder color picker is visible', async () => {
+    const shell = mountAppShell();
+    const picker = document.createElement('div');
+    picker.className = 'gv-color-picker-dialog';
+    document.body.appendChild(picker);
+    vi.spyOn(picker, 'getBoundingClientRect').mockReturnValue({ width: 180, height: 100 } as DOMRect);
+    mockSettings({ gvSidebarAutoHide: true });
+    const { startSidebarAutoHide } = await import('../index');
+    startSidebarAutoHide();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(shell.isOpen()).toBe(true);
+    picker.remove();
+    shell.aside.dispatchEvent(new MouseEvent('mouseleave'));
+    await vi.advanceTimersByTimeAsync(600);
+    expect(shell.isOpen()).toBe(false);
+  });
+
+  it('leaves native sidebar controls alone when only full-hide is configured', async () => {
+    const shell = mountAppShell();
+    mockSettings({ gvSidebarAutoHide: false, gvSidebarFullHide: true });
+    const { startSidebarAutoHide } = await import('../index');
+    startSidebarAutoHide();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(document.getElementById('gv-sidebar-edge-trigger')).toBeNull();
+    expect(shell.isOpen()).toBe(true);
+    shell.aside.querySelector<HTMLButtonElement>('button')!.click();
+    expect(shell.isOpen()).toBe(false);
+  });
+
   it("collapses through ChatGPT's own hide-sidebar button", async () => {
     const shell = mountAppShell();
     mockSettings({ gvSidebarAutoHide: true, gvSidebarFullHide: false });
     const { startSidebarAutoHide } = await import('../index');
     startSidebarAutoHide();
 
+    await vi.advanceTimersByTimeAsync(600);
+    expect(shell.isOpen()).toBe(false);
+    shell.aside.dispatchEvent(new MouseEvent('mouseenter'));
+    shell.aside.dispatchEvent(new MouseEvent('mouseleave'));
     await vi.advanceTimersByTimeAsync(600);
     expect(shell.isOpen()).toBe(false);
   });
@@ -94,6 +127,19 @@ describe('sidebar auto-hide on the 2026-09 app shell', () => {
     expect(document.documentElement.className).not.toContain('gv-sidebar');
   });
 
+  it('reveals the panel when its native toggle is used during full-hide', async () => {
+    const shell = mountAppShell();
+    mockSettings({ gvSidebarAutoHide: true, gvSidebarFullHide: true });
+    const { startSidebarAutoHide } = await import('../index');
+    startSidebarAutoHide();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(shell.aside.hasAttribute('data-gv-sidebar-full-hide')).toBe(true);
+    shell.aside.querySelector<HTMLButtonElement>('button')!.click();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(shell.isOpen()).toBe(true);
+    expect(shell.aside.hasAttribute('data-gv-sidebar-full-hide')).toBe(false);
+  });
+
   it('opens again from the left edge through the rail button', async () => {
     const shell = mountAppShell();
     mockSettings({ gvSidebarAutoHide: true, gvSidebarFullHide: true });
@@ -106,5 +152,7 @@ describe('sidebar auto-hide on the 2026-09 app shell', () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(shell.isOpen()).toBe(true);
     expect(shell.aside.hasAttribute('data-gv-sidebar-full-hide')).toBe(false);
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(shell.isOpen()).toBe(false);
   });
 });

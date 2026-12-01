@@ -35,3 +35,28 @@ describe('announcement menu fallback', () => {
     expect(menu.querySelector('.gv-announcement-menu-btn')).toBeNull();
   });
 });
+
+it('waits for the temporary-chat control instead of mounting in a sidebar title', async () => {
+  document.body.innerHTML = '<aside><button aria-label="临床笔记"></button></aside><header id="page-header"></header>';
+  startTopBarAnnouncementButton({ label: 'Announcements', onClick() {} });
+  expect(document.querySelector('[data-gv-announcement-btn]')).toBeNull();
+  const header = document.querySelector('header')!;
+  header.innerHTML = '<div><button aria-label="开启临时聊天"></button></div>';
+  await Promise.resolve();
+  expect(header.querySelector('[data-gv-announcement-btn]')).toBeTruthy();
+  expect(document.querySelector('aside [data-gv-announcement-btn]')).toBeNull();
+});
+
+it('relocates the announcement button when only the active-page marker changes', async () => {
+  const page = (active: boolean) => `<main data-app-shell-active-page="${active}"><header data-app-shell-titlebar><div data-app-shell-main-titlebar style="display:flex"></div></header></main>`;
+  document.body.innerHTML = page(true) + page(false);
+  startTopBarAnnouncementButton({ label: 'Announcements', onClick() {} });
+  const button = document.querySelector('[data-gv-announcement-btn]');
+  const [a, b] = Array.from(document.querySelectorAll('main'));
+  expect(a.contains(button)).toBe(true);
+  a.dataset.appShellActivePage = 'false';
+  b.dataset.appShellActivePage = 'true';
+  await Promise.resolve();
+  expect(b.contains(button)).toBe(true);
+  expect(document.querySelectorAll('[data-gv-announcement-btn]')).toHaveLength(1);
+});

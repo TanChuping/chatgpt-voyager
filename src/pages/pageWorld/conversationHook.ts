@@ -26,13 +26,13 @@ import { installThreadMirror } from './threadMirror';
 // which also return JSON but with empty / unrelated payloads that would
 // overwrite our useful capture with garbage.
 const CONV_RE =
-  /\/backend-api\/conversation\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})(?:$|[?#])/i;
+  /^\/backend-api\/conversation\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i;
 
 // ChatGPT 2026-09 pages conversations instead: the latest page from
 // `/backend-api/conversations/<uuid>?num_turns=N`, each older one from
 // `/backend-api/conversations/<uuid>/messages?before=<message id>`.
 const PAGE_RE =
-  /\/backend-api\/conversations\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})(\/messages)?(?:$|[?#])/i;
+  /^\/backend-api\/conversations\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})(\/messages)?$/i;
 
 interface CaptureTarget {
   convId: string;
@@ -42,19 +42,37 @@ interface CaptureTarget {
 
 function extractTarget(url: string | URL | undefined | null): CaptureTarget | null {
   if (!url) return null;
-  const s = typeof url === 'string' ? url : url.toString();
-  const full = CONV_RE.exec(s);
+  let parsed: URL;
+  try { parsed = new URL(String(url), window.location.href); } catch { return null; }
+  if (parsed.origin !== window.location.origin) return null;
+  const full = CONV_RE.exec(parsed.pathname);
   if (full) return { convId: full[1] };
-  const paged = PAGE_RE.exec(s);
+  const paged = PAGE_RE.exec(parsed.pathname);
   if (!paged) return null;
   if (!paged[2]) return { convId: paged[1], page: { kind: 'latest' } };
-  let before: string | null = null;
-  try {
-    before = new URL(s, window.location.origin).searchParams.get('before');
-  } catch {
-    /* keep null: the page is then prepended */
-  }
+  const before = parsed.searchParams.get('before');
   return { convId: paged[1], page: { kind: 'before', before } };
+}
+
+// Request-start order, shared by fetch, XHR, and explicit full export. Only
+// small tickets live here; this map never changes stored user data. Cursor
+// pages have independent slots: a later head refresh does not prove a fork.
+const MAX_CAPTURE_TICKETS = 256;
+const captureTickets = new Map<string, number>();
+let captureSequence = 0;
+function beginCapture(target: CaptureTarget): () => boolean {
+  const slot = target.page?.kind === 'before'
+    ? `before:${target.convId}:${target.page.before ?? ''}`
+    : `head:${target.convId}`;
+  const ticket = ++captureSequence;
+  captureTickets.delete(slot);
+  captureTickets.set(slot, ticket);
+  while (captureTickets.size > MAX_CAPTURE_TICKETS) {
+    const oldest = captureTickets.keys().next().value;
+    if (oldest === undefined) break;
+    captureTickets.delete(oldest);
+  }
+  return () => captureTickets.get(slot) === ticket;
 }
 
 const SESSION_KEY_PREFIX = 'gv-cap-';
@@ -95,8 +113,10 @@ function dispatchCaptured(target: CaptureTarget, data: unknown, source: 'fetch' 
   (window as unknown as { __gvFetchHooked?: boolean }).__gvFetchHooked = true;
 
   const originalFetch = window.fetch.bind(window);
-  installFullConversationRequest(originalFetch, (convId, data) =>
-    dispatchCaptured({ convId }, data, 'fetch'),
+  installFullConversationRequest(
+    originalFetch,
+    (convId, data) => dispatchCaptured({ convId }, data, 'fetch'),
+    (convId) => beginCapture({ convId }),
   );
   const quotaMirror = createQuotaMirror();
   window.fetch = async function gvHookedFetch(
@@ -104,6 +124,16 @@ function dispatchCaptured(target: CaptureTarget, data: unknown, source: 'fetch' 
     init?: RequestInit,
   ): Promise<Response> {
     const quotaTicket = quotaMirror.beforeFetch(input, init);
+    let target: CaptureTarget | null = null;
+    let isCurrent: (() => boolean) | null = null;
+    try {
+      const request = typeof input === 'string' || input instanceof URL ? null : input;
+      const method = init?.method ?? request?.method ?? 'GET';
+      if (method.toUpperCase() === 'GET') {
+        target = extractTarget(request ? request.url : input as string | URL);
+        if (target) isCurrent = beginCapture(target);
+      }
+    } catch { /* Native fetch remains responsible for invalid arguments. */ }
     let response: Response;
     try {
       response = await originalFetch(input as RequestInfo, init);
@@ -113,14 +143,14 @@ function dispatchCaptured(target: CaptureTarget, data: unknown, source: 'fetch' 
     }
     quotaMirror.afterFetch(quotaTicket, response);
     try {
-      const url = typeof input === 'string' || input instanceof URL ? input : input.url;
-      const target = extractTarget(url);
-      if (target && response.ok) {
+      if (target && isCurrent && response.ok) {
+        const capturedTarget = target;
+        const stillCurrent = isCurrent;
         // Clone so we don't consume the body the app needs.
         response
           .clone()
           .json()
-          .then((data) => dispatchCaptured(target, data, 'fetch'))
+          .then((data) => { if (stillCurrent()) dispatchCaptured(capturedTarget, data, 'fetch'); })
           .catch(() => undefined);
       }
     } catch {
@@ -135,35 +165,58 @@ function dispatchCaptured(target: CaptureTarget, data: unknown, source: 'fetch' 
   (window as unknown as { __gvXhrHooked?: boolean }).__gvXhrHooked = true;
 
   const originalOpen = XMLHttpRequest.prototype.open;
+  const originalSend = XMLHttpRequest.prototype.send;
+  const requests = new WeakMap<XMLHttpRequest, {
+    target: CaptureTarget;
+    loaded: EventListener;
+    isCurrent: (() => boolean) | null;
+  }>();
   XMLHttpRequest.prototype.open = function gvHookedOpen(
-    this: XMLHttpRequest & { __gvTarget?: CaptureTarget | null },
+    this: XMLHttpRequest,
     method: string,
     url: string | URL,
     ...rest: unknown[]
   ) {
+    const previous = requests.get(this);
+    if (previous) {
+      this.removeEventListener('load', previous.loaded);
+      requests.delete(this);
+    }
+    const result = originalOpen.call(this, method, url as string, ...(rest as [boolean, string?, string?]));
     try {
-      this.__gvTarget = extractTarget(url);
-      if (this.__gvTarget) {
-        this.addEventListener('load', () => {
+      const target = method.toUpperCase() === 'GET' ? extractTarget(url) : null;
+      if (target) {
+        const request = { target, loaded: (() => undefined) as EventListener, isCurrent: null as (() => boolean) | null };
+        const loaded: EventListener = () => {
+          if (requests.get(this) !== request) return;
+          requests.delete(this);
           try {
-            if (this.status >= 200 && this.status < 300) {
+            if (this.status >= 200 && this.status < 300 && request.isCurrent?.()) {
               const text =
                 this.responseType === '' || this.responseType === 'text' ? this.responseText : null;
               if (text) {
                 const parsed = JSON.parse(text);
-                dispatchCaptured(this.__gvTarget as CaptureTarget, parsed, 'xhr');
+                dispatchCaptured(target, parsed, 'xhr');
               }
             }
           } catch {
             /* ignore */
           }
-        });
+        };
+        request.loaded = loaded;
+        requests.set(this, request);
+        this.addEventListener('load', loaded, { once: true });
       }
     } catch {
       /* ignore */
     }
-    return originalOpen.call(this, method, url as string, ...(rest as [boolean, string?, string?]));
+    return result;
   } as typeof XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.send = function gvHookedSend(body?: Document | XMLHttpRequestBodyInit | null) {
+    const request = requests.get(this);
+    if (request) request.isCurrent = beginCapture(request.target);
+    return originalSend.call(this, body);
+  };
 })();
 
 // React-fiber fallback reader: answers `gv-fiber-request` from the isolated

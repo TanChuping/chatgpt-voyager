@@ -36,6 +36,7 @@ export function isCompleteFullPayload(value: unknown, convId: string): boolean {
 export function installFullConversationRequest(
   fetchPage: typeof fetch,
   captured: (convId: string, data: unknown) => void,
+  beginCapture: (convId: string) => () => boolean = () => () => true,
 ): () => void {
   let pending: { convId: string; result: Promise<boolean> } | null = null;
   async function load(convId: string): Promise<boolean> {
@@ -51,6 +52,7 @@ export function installFullConversationRequest(
       if (typeof session.accessToken !== 'string' || !session.accessToken) return false;
       // Existing exporter implementations use this full mapping endpoint. Unlike
       // scroll-driven paging it also works when earlier rows are not mounted.
+      const isCurrent = beginCapture(convId);
       const response = await fetchPage(`/backend-api/conversation/${convId}`, {
         method: 'GET',
         credentials: 'same-origin',
@@ -62,7 +64,7 @@ export function installFullConversationRequest(
       });
       if (!response.ok) return false;
       const data: unknown = await response.json();
-      if (!isCompleteFullPayload(data, convId)) return false;
+      if (!isCompleteFullPayload(data, convId) || !isCurrent()) return false;
       captured(convId, data);
       return true;
     } catch {

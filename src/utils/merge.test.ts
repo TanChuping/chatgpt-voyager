@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 
 import type { ConversationId, FolderId } from '@/core/types/common';
-import type { ConversationReference, Folder, FolderData } from '@/core/types/folder';
+import type { ConversationReference, Folder } from '@/core/types/folder';
 
 import { mergeFolderData } from './merge';
 
@@ -27,118 +27,42 @@ function createConvo(
   return {
     conversationId: conversationId as ConversationId,
     title,
-    url: `/app/${conversationId}`,
+    url: `/c/${conversationId}`,
     addedAt,
     ...extras,
   };
 }
 
-// Helper to create test folder data
-function createFolderData(
-  folders: Folder[],
-  folderContents: Record<string, ConversationReference[]>,
-): FolderData {
-  return { folders, folderContents };
-}
-
-describe('mergeFolderData', () => {
-  it('should merge folders from local and cloud', () => {
-    const local = createFolderData([createFolder('f1', 'Local Folder', 1000)], {});
-    const cloud = createFolderData([createFolder('f2', 'Cloud Folder', 2000)], {});
-
-    const result = mergeFolderData(local, cloud);
-
-    expect(result.folders).toHaveLength(2);
-    expect(result.folders.map((f) => f.id).sort()).toEqual(['f1', 'f2']);
-  });
-
-  it('should prefer newer folder when same id exists', () => {
-    const local = createFolderData([createFolder('f1', 'Old Name', 1000)], {});
-    const cloud = createFolderData([createFolder('f1', 'New Name', 2000)], {});
-
-    const result = mergeFolderData(local, cloud);
-
-    expect(result.folders).toHaveLength(1);
-    expect(result.folders[0].name).toBe('New Name');
-    expect(result.folders[0].updatedAt).toBe(2000);
-  });
-
-  describe('conversation reference merging - cloud-first strategy', () => {
-    it('should use cloud title to override local (renamed sync scenario)', () => {
-      const localConvo = createConvo('c1', 'Old Title', 1000);
-      const cloudConvo = createConvo('c1', 'Renamed Title', 1000, { customTitle: true });
-
-      const local = createFolderData([createFolder('f1', 'Folder', 1000)], { f1: [localConvo] });
-      const cloud = createFolderData([createFolder('f1', 'Folder', 1000)], { f1: [cloudConvo] });
-
-      const result = mergeFolderData(local, cloud);
-
-      expect(result.folderContents.f1).toHaveLength(1);
-      expect(result.folderContents.f1[0].title).toBe('Renamed Title');
-      expect(result.folderContents.f1[0].customTitle).toBe(true);
-    });
-
-    it('should preserve local starred when cloud has no starred property', () => {
-      const localConvo = createConvo('c1', 'Title', 1000, { starred: true });
-      const cloudConvo = createConvo('c1', 'Title', 1000);
-
-      const local = createFolderData([createFolder('f1', 'Folder', 1000)], { f1: [localConvo] });
-      const cloud = createFolderData([createFolder('f1', 'Folder', 1000)], { f1: [cloudConvo] });
-
-      const result = mergeFolderData(local, cloud);
-
-      expect(result.folderContents.f1).toHaveLength(1);
-      expect(result.folderContents.f1[0].starred).toBe(true);
-    });
-
-    it('should use cloud starred when cloud has starred property', () => {
-      const localConvo = createConvo('c1', 'Title', 1000, { starred: true });
-      const cloudConvo = createConvo('c1', 'Title', 1000, { starred: false });
-
-      const local = createFolderData([createFolder('f1', 'Folder', 1000)], { f1: [localConvo] });
-      const cloud = createFolderData([createFolder('f1', 'Folder', 1000)], { f1: [cloudConvo] });
-
-      const result = mergeFolderData(local, cloud);
-
-      expect(result.folderContents.f1).toHaveLength(1);
-      expect(result.folderContents.f1[0].starred).toBe(false);
-    });
-
-    it('should keep local-only conversations', () => {
-      const localConvo = createConvo('c1', 'Local Only', 1000);
-
-      const local = createFolderData([createFolder('f1', 'Folder', 1000)], { f1: [localConvo] });
-      const cloud = createFolderData([createFolder('f1', 'Folder', 1000)], { f1: [] });
-
-      const result = mergeFolderData(local, cloud);
-
-      expect(result.folderContents.f1).toHaveLength(1);
-      expect(result.folderContents.f1[0].title).toBe('Local Only');
-    });
-
-    it('should add cloud-only conversations', () => {
-      const cloudConvo = createConvo('c1', 'Cloud Only', 2000);
-
-      const local = createFolderData([createFolder('f1', 'Folder', 1000)], { f1: [] });
-      const cloud = createFolderData([createFolder('f1', 'Folder', 1000)], { f1: [cloudConvo] });
-
-      const result = mergeFolderData(local, cloud);
-
-      expect(result.folderContents.f1).toHaveLength(1);
-      expect(result.folderContents.f1[0].title).toBe('Cloud Only');
-    });
-
-    it('should include conversations from both local and cloud folders', () => {
-      const localConvo = createConvo('c1', 'Local Conv', 1000);
-      const cloudConvo = createConvo('c2', 'Cloud Conv', 2000);
-
-      const local = createFolderData([createFolder('f1', 'Folder', 1000)], { f1: [localConvo] });
-      const cloud = createFolderData([createFolder('f1', 'Folder', 1000)], { f1: [cloudConvo] });
-
-      const result = mergeFolderData(local, cloud);
-
-      expect(result.folderContents.f1).toHaveLength(2);
-      expect(result.folderContents.f1.map((c) => c.conversationId).sort()).toEqual(['c1', 'c2']);
-    });
-  });
+it('retains independent folders and takes the newer overlapping folder', () => {
+  const local = createFolder('a', 'Old name', 1);
+  const updated = createFolder('a', 'Renamed', 2);
+  const other = createFolder('b', 'Other folder', 3);
+  const result = mergeFolderData(
+    { folders: [local], folderContents: {} },
+    { folders: [updated, other], folderContents: {} },
+  );
+  expect(result.folders).toEqual(expect.arrayContaining([updated, other]));
+  expect(result.folders).toHaveLength(2);
 });
+
+it.each([undefined, false])(
+  'merges renamed rows and respects an absent or explicit cloud star (%s)',
+  (star) => {
+    const folder = createFolder('f', 'Folder', 1);
+    const selected = createConvo('selected', 'Old title', 1, { starred: true });
+    const renamed = createConvo('selected', 'New title', 1, {
+      customTitle: true,
+      ...(star === undefined ? {} : { starred: star }),
+    });
+    const left = createConvo('left', 'Local row', 2);
+    const right = createConvo('right', 'Cloud row', 3);
+    const result = mergeFolderData(
+      { folders: [folder], folderContents: { f: [selected, left] } },
+      { folders: [folder], folderContents: { f: [renamed, right] } },
+    );
+    expect(result.folderContents.f).toHaveLength(3);
+    expect(result.folderContents.f).toEqual(
+      expect.arrayContaining([{ ...renamed, starred: star ?? true }, left, right]),
+    );
+  },
+);

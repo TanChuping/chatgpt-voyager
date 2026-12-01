@@ -228,7 +228,7 @@ function flushPendingViewers(): void {
 }
 
 function scheduleFlush(): void {
-  if (scanTimer !== null) window.clearTimeout(scanTimer);
+  if (scanTimer !== null) return;
   scanTimer = window.setTimeout(() => {
     scanTimer = null;
     flushPendingViewers();
@@ -236,11 +236,24 @@ function scheduleFlush(): void {
 }
 
 function handleMutations(records: MutationRecord[]): void {
+  let elementsRemoved = false;
   records.forEach((record) => {
-    collectViewers(record.target);
+    const target = record.target instanceof HTMLElement ? record.target : record.target.parentElement;
+    const viewer = target?.closest<HTMLElement>(VIEWER_SELECTOR);
+    if (viewer) pendingViewers.add(viewer);
     record.addedNodes.forEach(collectViewers);
+    for (const removed of record.removedNodes) {
+      if (removed instanceof HTMLElement) elementsRemoved = true;
+    }
+    // A native toolbar can be added after the scroller has already mounted.
+    const host = target?.closest<HTMLElement>('[data-markdown-copy="code-block"]');
+    if (!viewer && host && !target?.closest('.gv-code-block-toggle') &&
+        Array.from(record.addedNodes).some(node => node instanceof HTMLElement && !node.classList.contains(TOGGLE_CLASS))) {
+      collectViewers(host);
+    }
   });
   if (pendingViewers.size > 0) scheduleFlush();
+  if (elementsRemoved) cleanupDisconnectedBlocks();
 }
 
 export function stopCodeBlockCollapse(): void {

@@ -1,3 +1,5 @@
+import { PLAIN_RECOVERY_KEY, RECOVERY_TTL_MS, isRecoveryDraft, type RecoveryDraft, type RecoveryChange } from '@/core/types/plainTextRecovery';
+import { canConfirmPageRoute, findActivePageScope } from '../shared/activePage';
 import {
   PLAIN_TEXT_BEFORE_SEND_EVENT,
   PLAIN_TEXT_NATIVE_SEND_ATTRIBUTE,
@@ -15,9 +17,6 @@ const SEND_BUTTON_WAIT_MS = 500;
 const SEND_COMPLETION_WAIT_MS = 1200;
 const TRANSITION_TTL_MS = 1000;
 const ROUTE_POLL_MS = 100;
-const RECOVERY_STORAGE_KEY = 'gvPlainTextInputRecoveryV1';
-const RECOVERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const MAX_RECOVERY_DRAFTS = 20;
 
 const COMPOSER_SELECTORS = [
   '#prompt-textarea[contenteditable="true"]',
@@ -50,13 +49,6 @@ interface PendingTransition {
   text: string;
 }
 
-interface RecoveryDraft {
-  createdAt: number;
-  routeKey: string;
-  slotKey: string;
-  text: string;
-}
-
 interface InitialComposerText {
   nativeBaseline: string | null;
   owned: boolean;
@@ -82,6 +74,7 @@ interface PlainComposer {
   syncingNative: boolean;
   nativeSyncText: string | null;
   sending: boolean;
+  clickedText: string | null;
   disposed: boolean;
   composing: boolean;
   hasUserEdited: boolean;
@@ -100,6 +93,7 @@ let routeTimer: number | null = null;
 let lifecycleController: AbortController | null = null;
 let bypassSendInterception = 0;
 let activeRouteKey = '';
+let activeScope: Document | HTMLElement | null = null;
 let routeTransition: { createdAt: number; routeKey: string; staleNativeTexts: Set<string> } | null =
   null;
 const pendingTransitions = new Map<string, PendingTransition>();
@@ -201,6 +195,11 @@ function currentRouteKey(): string {
   return `${window.location.pathname}${window.location.search}`;
 }
 
+function isCurrentComposer(record: PlainComposer): boolean {
+  return record.routeKey === currentRouteKey() &&
+    activeScope === findActivePageScope() && !!activeScope?.contains(record.editor);
+}
+
 function composerSlotKey(editor: HTMLElement): string {
   const boundary = composerBoundary(editor);
   const form = editor.closest<HTMLElement>('form');
@@ -221,63 +220,43 @@ function draftId(routeKey: string, slotKey: string): string {
   return `${routeKey}\n${slotKey}`;
 }
 
-function validRecoveryDraft(value: unknown): value is RecoveryDraft {
-  if (!value || typeof value !== 'object') return false;
-  const draft = value as Partial<RecoveryDraft>;
-  return (
-    typeof draft.createdAt === 'number' &&
-    Date.now() - draft.createdAt <= RECOVERY_TTL_MS &&
-    typeof draft.routeKey === 'string' &&
-    typeof draft.slotKey === 'string' &&
-    typeof draft.text === 'string'
-  );
-}
-
 async function loadRecoveryDrafts(): Promise<void> {
   recoveryDrafts.clear();
   try {
     await recoveryWrite.catch(() => undefined);
-    const result = await chrome.storage.local.get(RECOVERY_STORAGE_KEY);
-    const stored = result?.[RECOVERY_STORAGE_KEY];
+    const result = await chrome.storage.local.get(PLAIN_RECOVERY_KEY);
+    const stored = result?.[PLAIN_RECOVERY_KEY];
     if (!stored || typeof stored !== 'object') return;
     for (const [id, value] of Object.entries(stored as Record<string, unknown>)) {
-      if (validRecoveryDraft(value)) recoveryDrafts.set(id, value);
+      if (isRecoveryDraft(value) && Date.now() - value.createdAt <= RECOVERY_TTL_MS) recoveryDrafts.set(id, value);
     }
   } catch (error) {
     console.warn('[GPT-Voyager] Could not load plain-text draft recovery:', error);
   }
 }
 
-function recoverySnapshot(): Record<string, RecoveryDraft> {
-  const entries = Array.from(recoveryDrafts.entries())
-    .filter(([, draft]) => Date.now() - draft.createdAt <= RECOVERY_TTL_MS)
-    .sort((a, b) => b[1].createdAt - a[1].createdAt)
-    .slice(0, MAX_RECOVERY_DRAFTS);
-  recoveryDrafts.clear();
-  for (const [id, draft] of entries) recoveryDrafts.set(id, draft);
-  return Object.fromEntries(entries);
-}
-
-function persistRecoverySnapshot(): Promise<void> {
-  const snapshot = recoverySnapshot();
-  const nextWrite = recoveryWrite
-    .catch(() => undefined)
-    .then(() => chrome.storage.local.set({ [RECOVERY_STORAGE_KEY]: snapshot }));
-  recoveryWrite = nextWrite;
-  return nextWrite;
+function persistRecoveryChange(change: RecoveryChange): Promise<void> {
+  const write = recoveryWrite.catch(() => undefined).then(async () => {
+    const reply = await chrome.runtime.sendMessage({ type: 'gv.plainTextRecovery.change', payload: change });
+    if (reply?.ok !== true) throw new Error('Plain-text recovery change was not committed.');
+  });
+  recoveryWrite = write;
+  return write;
 }
 
 async function saveRecoveryDraft(record: PlainComposer): Promise<boolean> {
   const id = draftId(record.routeKey, record.slotKey);
-  recoveryDrafts.set(id, {
+  const expected = recoveryDrafts.get(id) ?? null;
+  const next = {
     createdAt: Date.now(),
     routeKey: record.routeKey,
     slotKey: record.slotKey,
     text: record.textarea.value,
-  });
-  record.recoveryId = id;
+  };
   try {
-    await persistRecoverySnapshot();
+    await persistRecoveryChange({ expected, next });
+    recoveryDrafts.set(id, { ...expected, ...next });
+    record.recoveryId = id;
     return true;
   } catch (error) {
     console.error('[GPT-Voyager] Could not preserve an unsynced plain-text draft:', error);
@@ -290,13 +269,14 @@ function clearRecoveredDraft(record: PlainComposer, synchronizedText: string): v
   if (!id) return;
   const recovered = recoveryDrafts.get(id);
   if (!recovered || recovered.text !== synchronizedText) return;
-  recoveryDrafts.delete(id);
-  void persistRecoverySnapshot()
+  void persistRecoveryChange({ expected: recovered, next: null })
     .then(() => {
-      if (record.recoveryId === id) record.recoveryId = null;
+      if (recoveryDrafts.get(id) === recovered) {
+        recoveryDrafts.delete(id);
+        if (record.recoveryId === id) record.recoveryId = null;
+      }
     })
     .catch((error) => {
-      recoveryDrafts.set(id, recovered);
       console.warn('[GPT-Voyager] Could not clear restored plain-text draft recovery:', error);
     });
 }
@@ -313,7 +293,7 @@ function findSendButton(record: PlainComposer): HTMLButtonElement | null {
 
 function recordForSendButton(button: HTMLButtonElement): PlainComposer | null {
   for (const record of composers) {
-    if (findSendButton(record) === button) return record;
+    if (isCurrentComposer(record) && findSendButton(record) === button) return record;
   }
   return null;
 }
@@ -393,7 +373,7 @@ async function synchronizeNativeText(
     signal.aborted ||
     record.disposed ||
     !record.editor.isConnected ||
-    record.routeKey !== currentRouteKey()
+    !isCurrentComposer(record)
   ) {
     return false;
   }
@@ -558,7 +538,8 @@ async function performSend(record: PlainComposer): Promise<void> {
     }
 
     const button = await waitForSendButton(record, expectedText, controller.signal);
-    if (!button || readEditorText(record.editor) !== expectedText) return;
+    if (!button || controller.signal.aborted || record.disposed || !isCurrentComposer(record) ||
+        record.textarea.value !== expectedText || readEditorText(record.editor) !== expectedText) return;
     const attachmentCountBefore = composerBoundary(record.editor).querySelectorAll(
       ATTACHMENT_PREVIEW_SELECTOR,
     ).length;
@@ -566,6 +547,7 @@ async function performSend(record: PlainComposer): Promise<void> {
     bypassSendInterception += 1;
     button.setAttribute(PLAIN_TEXT_NATIVE_SEND_ATTRIBUTE, 'true');
     try {
+      record.clickedText = expectedText;
       button.click();
     } finally {
       button.removeAttribute(PLAIN_TEXT_NATIVE_SEND_ATTRIBUTE);
@@ -586,8 +568,11 @@ async function performSend(record: PlainComposer): Promise<void> {
     }
   } finally {
     lifecycleSignal?.removeEventListener('abort', abortFromLifecycle);
-    if (record.operationController === controller) record.operationController = null;
-    if (!record.disposed) record.sending = false;
+    if (record.operationController === controller) {
+      record.operationController = null;
+      record.clickedText = null;
+      if (!record.disposed) record.sending = false;
+    }
     reconcileNativeAvailability(record);
   }
 }
@@ -595,7 +580,7 @@ async function performSend(record: PlainComposer): Promise<void> {
 function requestSend(record: PlainComposer): void {
   if (!started || stopping || record.disposed || record.sending) return;
   reconcileRoute();
-  if (record.routeKey !== currentRouteKey()) return;
+  if (!isCurrentComposer(record)) return;
   record.sending = true;
   queueMicrotask(() => void performSend(record));
 }
@@ -821,12 +806,23 @@ function transitionComposerRoute(
   if (owned) scheduleNativeSync(record);
 }
 
-function reconcileRoute(): void {
+function reconcileRoute(pageChanged = false): void {
   const nextRouteKey = currentRouteKey();
-  if (!started || stopping || nextRouteKey === activeRouteKey) return;
+  if (!started || stopping || (!pageChanged && nextRouteKey === activeRouteKey)) return;
+  const scope = findActivePageScope();
+  if (!scope) return;
+  const scopeChanged = scope !== activeScope;
+  const routeChanged = nextRouteKey !== activeRouteKey;
+  if (!scopeChanged && !routeChanged) return;
+  // A retained shell identifies a page independently of the global URL. When
+  // both shells exist, neither a URL-only nor a marker-only transition proves
+  // which conversation owns the visible editor. Wait for the matching half.
+  // A single shell can genuinely reuse its editor across conversation URLs.
+  if (!canConfirmPageRoute(activeScope, scope, routeChanged)) return;
 
   const staleNativeTexts = new Set<string>();
   for (const record of composers) {
+    if (record.routeKey !== activeRouteKey) continue;
     staleNativeTexts.add(record.textarea.value);
     staleNativeTexts.add(record.lastNativeText);
     const nativeText = readEditorText(record.editor);
@@ -837,16 +833,22 @@ function reconcileRoute(): void {
   staleNativeTexts.delete('');
 
   activeRouteKey = nextRouteKey;
+  activeScope = scope;
   routeTransition = { createdAt: Date.now(), routeKey: nextRouteKey, staleNativeTexts };
   for (const record of composers) {
-    transitionComposerRoute(record, nextRouteKey, staleNativeTexts);
+    if (record.routeKey !== nextRouteKey && scope.contains(record.editor)) {
+      transitionComposerRoute(record, nextRouteKey, staleNativeTexts);
+    }
   }
+  if (scopeChanged) scanForComposers(scope);
 }
 
 function attachComposer(editor: HTMLElement): void {
-  if (!started || stopping || Array.from(composers).some((record) => record.editor === editor)) {
-    return;
-  }
+  if (!started || stopping) return;
+  const scope = findActivePageScope();
+  if (scope !== activeScope) reconcileRoute(true);
+  if (!scope?.contains(editor) || scope !== activeScope || activeRouteKey !== currentRouteKey() ||
+      Array.from(composers).some((record) => record.editor === editor)) return;
   const host = editor.parentElement;
   if (!host) return;
 
@@ -871,6 +873,7 @@ function attachComposer(editor: HTMLElement): void {
     syncingNative: false,
     nativeSyncText: null,
     sending: false,
+    clickedText: null,
     disposed: false,
     composing: false,
     hasUserEdited: false,
@@ -884,7 +887,7 @@ function attachComposer(editor: HTMLElement): void {
 
   record.onInput = (event: Event) => {
     reconcileRoute();
-    if (record.routeKey !== currentRouteKey()) return;
+    if (!isCurrentComposer(record)) return;
     record.hasUserEdited = true;
     cancelScheduledSync(record);
     resizeTextarea(textarea);
@@ -907,7 +910,7 @@ function attachComposer(editor: HTMLElement): void {
   };
   record.onDrop = (event: DragEvent) => {
     reconcileRoute();
-    if (record.routeKey !== currentRouteKey()) return;
+    if (!isCurrentComposer(record)) return;
     if (!forwardFilesToNative(record, event.dataTransfer)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -917,7 +920,7 @@ function attachComposer(editor: HTMLElement): void {
     queueMicrotask(() => {
       if (record.disposed || record.syncingNative) return;
       reconcileRoute();
-      if (record.routeKey !== currentRouteKey()) return;
+      if (!isCurrentComposer(record)) return;
       const nativeText = readEditorText(editor);
       if (record.nativeRouteBaseline !== null) {
         if (nativeText === record.nativeRouteBaseline) return;
@@ -935,7 +938,7 @@ function attachComposer(editor: HTMLElement): void {
         return;
       }
       record.nativeSyncText = null;
-      if (record.sending && nativeText.trim().length === 0) {
+      if (record.sending && record.clickedText === textarea.value && nativeText.trim().length === 0) {
         textarea.value = '';
         record.hasUserEdited = false;
         resizeTextarea(textarea);
@@ -1022,6 +1025,7 @@ function scanForComposers(root: ParentNode = document): void {
 function pruneDetachedComposers(): void {
   for (const record of Array.from(composers)) {
     if (!record.editor.isConnected) {
+      if (record.hasUserEdited && record.routeKey !== currentRouteKey()) storeSessionDraft(record);
       detachComposer(record, true);
       continue;
     }
@@ -1053,9 +1057,13 @@ function installComposerObserver(): void {
   if (observer || !started || stopping) return;
   observer = new MutationObserver((mutations) => {
     if (!started || stopping) return;
-    reconcileRoute();
+    const pageChanged = mutations.some(mutation => mutation.attributeName === 'data-app-shell-active-page');
+    reconcileRoute(pageChanged);
     pruneDetachedComposers();
     for (const mutation of mutations) {
+      if (mutation.attributeName === 'data-type' && mutation.target instanceof HTMLFormElement) {
+        scanForComposers(mutation.target);
+      }
       for (const node of mutation.addedNodes) {
         if (!(node instanceof HTMLElement)) continue;
         for (const selector of COMPOSER_SELECTORS) {
@@ -1068,6 +1076,7 @@ function installComposerObserver(): void {
   observer.observe(document.body || document.documentElement, {
     childList: true,
     subtree: true,
+    attributeFilter: ['data-app-shell-active-page', 'data-type'],
   });
 }
 
@@ -1174,7 +1183,7 @@ function onPaste(event: ClipboardEvent): void {
   if (!record) return;
 
   reconcileRoute();
-  if (record.routeKey !== currentRouteKey()) return;
+  if (!isCurrentComposer(record)) return;
   if (forwardFilesToNative(record, event.clipboardData)) event.preventDefault();
   event.stopPropagation();
 }
@@ -1194,7 +1203,7 @@ function onKeyDown(event: KeyboardEvent): void {
   }
 
   reconcileRoute();
-  if (record.routeKey !== currentRouteKey()) return;
+  if (!isCurrentComposer(record)) return;
 
   // ChatGPT stores the active composer shortcut in its own page-local shortcut
   // registry. Honor that source directly: matching Enter combinations use the
@@ -1266,8 +1275,14 @@ export async function stopPlainTextInput(): Promise<void> {
   const unsafeToDetach = (
     await Promise.all(
       records.map(async (record) => {
+        if (!isCurrentComposer(record)) {
+          // A retained page is still connected, but focusing/pasting into its
+          // rich editor can steal focus. Preserve only unsynced text it owns.
+          if (!record.hasUserEdited || readEditorText(record.editor) === record.textarea.value) return false;
+          return !(await saveRecoveryDraft(record));
+        }
         if (
-          record.sending &&
+          record.sending && record.clickedText === record.textarea.value &&
           (!record.editor.isConnected || readEditorText(record.editor).trim().length === 0)
         ) {
           record.textarea.value = '';
@@ -1301,6 +1316,7 @@ export async function stopPlainTextInput(): Promise<void> {
   sessionDrafts.clear();
   routeTransition = null;
   activeRouteKey = '';
+  activeScope = null;
   bypassSendInterception = 0;
   document.getElementById(STYLE_ID)?.remove();
   stopping = false;
@@ -1311,11 +1327,13 @@ export async function startPlainTextInput(): Promise<() => Promise<void>> {
   started = true;
   stopping = false;
   activeRouteKey = currentRouteKey();
+  activeScope = findActivePageScope();
   routeTransition = null;
   lifecycleController = new AbortController();
   installStyle();
   await loadRecoveryDrafts();
   if (!started || stopping) return stopPlainTextInput;
+  reconcileRoute(true);
   scanForComposers();
   installComposerObserver();
   startRouteMonitor();

@@ -3,15 +3,10 @@
  */
 import { type IStorageService, StorageFactory } from '@/core/services/StorageService';
 import type { TurnId } from '@/core/types/common';
-import { StorageKeys } from '@/core/types/common';
+import { type TimestampEdit, queueTimestampEdits, readTimestampStore } from './timestampStore';
 
 interface TimestampMap {
   [turnId: string]: number;
-}
-
-interface TimestampStorageData {
-  version: 2;
-  conversations: Record<string, TimestampMap>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -29,32 +24,49 @@ function isTimestampMap(value: unknown): value is TimestampMap {
 
 export class TimestampService {
   private timestamps: Map<string, Map<TurnId, number>> = new Map();
-  private pendingPersist: {
-    promise: Promise<void>;
-    resolve: () => void;
-    reject: (reason?: unknown) => void;
-  } | null = null;
+  private pendingEdits: TimestampEdit[] = [];
+  private scheduled: Promise<void> | null = null;
+  private readonly storageService: IStorageService;
+  private readonly remote: boolean;
 
-  constructor(private storageService: IStorageService = StorageFactory.create('local')) {}
+  constructor(storageService?: IStorageService) {
+    this.storageService = storageService ?? StorageFactory.create('local');
+    this.remote = !storageService && typeof chrome !== 'undefined' && !!chrome.runtime?.sendMessage;
+  }
 
   async initialize(): Promise<void> {
-    const result = await this.storageService.get<unknown>(StorageKeys.GV_MESSAGE_TIMESTAMPS);
-    if (!result.success || !result.data) return;
-
-    const { conversations, legacyDetected } = this.parseStorageData(result.data);
-    this.timestamps = conversations;
-
-    if (legacyDetected) {
-      // Legacy v1 stored timestamps globally by turnId only, which can leak across conversations.
-      await this.storageService.remove(StorageKeys.GV_MESSAGE_TIMESTAMPS);
+    try {
+      const { conversations } = await readTimestampStore(this.storageService);
+      this.timestamps.clear();
+      for (const [conversation, turns] of Object.entries(conversations)) {
+        if (isTimestampMap(turns))
+          this.timestamps.set(conversation, new Map(Object.entries(turns) as [TurnId, number][]));
+      }
+    } catch (error) {
+      // Timestamp storage must not block timeline initialization.
+      console.warn('[Timeline] Could not read message timestamps:', error);
     }
   }
 
   async recordTimestamp(conversationId: string, turnId: TurnId, timestamp?: number): Promise<void> {
     const ts = timestamp ?? Date.now();
     const conversationTimestamps = this.getConversationTimestamps(conversationId, true);
+    const previous = conversationTimestamps.get(turnId);
     conversationTimestamps.set(turnId, ts);
-    await this.schedulePersist();
+    try {
+      await this.schedulePersist({
+        kind: 'record',
+        conversationId,
+        turnId,
+        timestamp: ts,
+      });
+    } catch (error) {
+      if (conversationTimestamps.get(turnId) === ts) {
+        if (previous === undefined) conversationTimestamps.delete(turnId);
+        else conversationTimestamps.set(turnId, previous);
+      }
+      throw error;
+    }
   }
 
   getTimestamp(conversationId: string, turnId: TurnId): number | null {
@@ -78,61 +90,30 @@ export class TimestampService {
     return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
   }
 
-  private async persistTimestamps(): Promise<void> {
-    const conversations: Record<string, TimestampMap> = {};
-    this.timestamps.forEach((conversationTimestamps, conversationId) => {
-      if (conversationTimestamps.size === 0) return;
-
-      const turnTimestamps: TimestampMap = {};
-      conversationTimestamps.forEach((timestamp, turnId) => {
-        turnTimestamps[turnId] = timestamp;
+  private schedulePersist(edit: TimestampEdit): Promise<void> {
+    this.pendingEdits.push(edit);
+    if (!this.scheduled) {
+      this.scheduled = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(async () => {
+        const batch = this.pendingEdits;
+        this.pendingEdits = [];
+        this.scheduled = null;
+        if (this.remote) {
+          const result = await chrome.runtime.sendMessage({
+            type: 'gv.timestamp.edit',
+            payload: batch,
+          });
+          if (!result?.ok) throw new Error(result?.error ?? 'timestamp_edit_failed');
+        } else {
+          await queueTimestampEdits(this.storageService, batch);
+        }
       });
-      conversations[conversationId] = turnTimestamps;
-    });
-    await this.storageService.set<TimestampStorageData>(StorageKeys.GV_MESSAGE_TIMESTAMPS, {
-      version: 2,
-      conversations,
-    });
-  }
-
-  private schedulePersist(): Promise<void> {
-    if (this.pendingPersist) {
-      return this.pendingPersist.promise;
     }
-
-    let resolvePersist!: () => void;
-    let rejectPersist!: (reason?: unknown) => void;
-    const promise = new Promise<void>((resolve, reject) => {
-      resolvePersist = resolve;
-      rejectPersist = reject;
-    });
-    this.pendingPersist = {
-      promise,
-      resolve: resolvePersist,
-      reject: rejectPersist,
-    };
-
-    setTimeout(() => {
-      void this.flushPersist();
-    }, 0);
-
-    return promise;
-  }
-
-  private async flushPersist(): Promise<void> {
-    try {
-      await this.persistTimestamps();
-      this.pendingPersist?.resolve();
-    } catch (error) {
-      this.pendingPersist?.reject(error);
-    } finally {
-      this.pendingPersist = null;
-    }
+    return this.scheduled;
   }
 
   async clearOldTimestamps(conversationId: string): Promise<void> {
-    if (!this.timestamps.delete(conversationId)) return;
-    await this.schedulePersist();
+    await this.schedulePersist({ kind: 'clear', conversationId });
+    this.timestamps.delete(conversationId);
   }
 
   getLatestTimestampForConversation(conversationId: string): number | null {
@@ -159,6 +140,12 @@ export class TimestampService {
     const sourceTimestamps = this.timestamps.get(sourceConversationId);
     if (!sourceTimestamps || sourceTimestamps.size === 0) return;
 
+    await this.schedulePersist({
+      kind: 'adopt',
+      conversationId: targetConversationId,
+      source: sourceConversationId,
+      turnIds,
+    });
     const targetTimestamps = this.getConversationTimestamps(targetConversationId, true);
     let changed = false;
 
@@ -176,44 +163,6 @@ export class TimestampService {
     if (sourceTimestamps.size === 0) {
       this.timestamps.delete(sourceConversationId);
     }
-
-    await this.schedulePersist();
-  }
-
-  private parseStorageData(data: unknown): {
-    conversations: Map<string, Map<TurnId, number>>;
-    legacyDetected: boolean;
-  } {
-    const conversations = new Map<string, Map<TurnId, number>>();
-    let legacyDetected = false;
-
-    if (!isRecord(data)) {
-      return { conversations, legacyDetected };
-    }
-
-    if (isTimestampMap(data)) {
-      legacyDetected = true;
-      return { conversations, legacyDetected };
-    }
-
-    if (data.version !== 2 || !isRecord(data.conversations)) {
-      return { conversations, legacyDetected };
-    }
-
-    Object.entries(data.conversations).forEach(([conversationId, turnTimestamps]) => {
-      if (!isTimestampMap(turnTimestamps)) return;
-
-      const perConversationMap = new Map<TurnId, number>();
-      Object.entries(turnTimestamps).forEach(([turnId, timestamp]) => {
-        perConversationMap.set(turnId as TurnId, timestamp);
-      });
-
-      if (perConversationMap.size > 0) {
-        conversations.set(conversationId, perConversationMap);
-      }
-    });
-
-    return { conversations, legacyDetected };
   }
 
   private getConversationTimestamps(

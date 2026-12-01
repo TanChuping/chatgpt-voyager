@@ -72,7 +72,7 @@ function fireChange(area: 'sync' | 'local', changes: Record<string, unknown>) {
 
 // Import after the shim is installed so the module captures the right
 // chrome reference at evaluation time.
-const { startChatFontFamilyAdjuster } = await import('../index');
+const { startChatFontFamilyAdjuster, stopChatFontFamilyAdjuster } = await import('../index');
 
 function mountChatGptShape(): { user: HTMLElement; asst: HTMLElement; composer: HTMLElement; code: HTMLElement } {
   document.body.innerHTML = '';
@@ -130,6 +130,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopChatFontFamilyAdjuster();
+  expect(listeners).toHaveLength(0);
   document.body.innerHTML = '';
   document.getElementById('gv-chat-font-family')?.remove();
   document.getElementById('gv-chat-font-family-face')?.remove();
@@ -154,13 +156,11 @@ describe('chatFontFamily', () => {
     const stack = getRuleStack();
     expect(stack).not.toBeNull();
     expect(stack).toContain('Google Sans');
-    // The injected CSS targets the three known surfaces — assert by
-    // selector substring rather than computed styles (jsdom doesn't
-    // resolve @import / inheritance fully).
-    const css = document.getElementById('gv-chat-font-family')!.textContent!;
-    expect(css).toContain('[data-message-author-role="user"] .user-message-bubble-color');
-    expect(css).toContain('[data-message-author-role="assistant"] .markdown');
-    expect(css).toContain('#prompt-textarea');
+    const rule = (document.getElementById('gv-chat-font-family') as HTMLStyleElement)
+      .sheet!.cssRules[0] as CSSStyleRule;
+    for (const selector of ['.user-message-bubble-color', '.markdown', '#prompt-textarea']) {
+      expect(document.querySelector(selector)!.matches(rule.selectorText)).toBe(true);
+    }
   });
 
   it('applies the claude preset (serif) stack', async () => {
@@ -180,10 +180,12 @@ describe('chatFontFamily', () => {
     syncStore.gvChatFontFamily = 'gemini';
     startChatFontFamilyAdjuster();
     await flushMicrotasks();
-    const css = document.getElementById('gv-chat-font-family')!.textContent!;
-    expect(css).toMatch(/:not\(pre\)/);
-    expect(css).toMatch(/:not\(code\)/);
-    expect(css).toMatch(/:not\(\.cm-content\)/);
+    const rule = (document.getElementById('gv-chat-font-family') as HTMLStyleElement)
+      .sheet!.cssRules[0] as CSSStyleRule;
+    document.body.insertAdjacentHTML('beforeend', '<pre><span></span></pre><div class="cm-content"><span></span></div>');
+    for (const node of document.querySelectorAll('pre, pre *, code, .cm-content, .cm-content *')) {
+      expect(node.matches(rule.selectorText)).toBe(false);
+    }
   });
 
   it('emits an @font-face block when the custom preset has a loaded font', async () => {

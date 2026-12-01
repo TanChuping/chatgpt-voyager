@@ -1,3 +1,9 @@
+import {
+  buildConversationIdFromUrl,
+  buildLegacyConversationIdFromUrl,
+  buildRouteConversationIdFromUrl,
+  extractConversationIdFromUrl,
+} from '@/core/utils/conversationIdentity';
 import type { PromptItem } from '@/features/backup/types/backup';
 import type { Folder, FolderData } from '@/pages/content/folder/types';
 import { HIGHLIGHT_COLORS, type TextHighlight } from '@/pages/content/textHighlights/anchors';
@@ -321,4 +327,113 @@ export function canonicalJson(value: unknown): string {
       );
     }) ?? ''
   );
+}
+
+const OFFICIAL_STAR_ORIGINS = new Set(['https://chatgpt.com', 'https://chat.openai.com']);
+const AMBIGUOUS_FAVORITE_ALIAS = '\u0000ambiguous';
+
+function extractOfficialStarNativeId(conversationUrl?: string): string | null {
+  if (!conversationUrl) return null;
+  try {
+    const parsed = new URL(conversationUrl, 'https://chatgpt.com');
+    if (!OFFICIAL_STAR_ORIGINS.has(parsed.origin)) return null;
+    return extractConversationIdFromUrl(conversationUrl);
+  } catch {
+    return null;
+  }
+}
+
+export function canonicalSharedFavoriteConversationId(
+  bucket: string,
+  conversationUrl?: string,
+): string {
+  if (conversationUrl) {
+    try {
+      const parsed = new URL(conversationUrl, 'https://chatgpt.com');
+      if (OFFICIAL_STAR_ORIGINS.has(parsed.origin)) {
+        const nativeId = extractConversationIdFromUrl(conversationUrl);
+        return nativeId ? `gpt:conv:${nativeId}` : buildConversationIdFromUrl(conversationUrl);
+      }
+    } catch {
+      // Fall back to bucket identity below.
+    }
+  }
+  return bucket;
+}
+
+export function buildFavoriteConversationAliasMap(
+  ...sharedSources: Array<StarredMessagesData | undefined>
+): Map<string, string> {
+  const aliases = new Map<string, string>();
+  const register = (alias: string | null | undefined, canonical: string) => {
+    if (!alias) return;
+    const prev = aliases.get(alias);
+    if (prev === undefined) aliases.set(alias, canonical);
+    else if (prev !== canonical) aliases.set(alias, AMBIGUOUS_FAVORITE_ALIAS);
+  };
+
+  for (const source of sharedSources) {
+    if (!source) continue;
+    for (const [bucket, list] of Object.entries(source.messages)) {
+      for (const msg of list) {
+        const canonical = canonicalSharedFavoriteConversationId(bucket, msg.conversationUrl);
+        register(bucket, canonical);
+        register(canonical, canonical);
+        if (msg.conversationUrl) {
+          register(buildConversationIdFromUrl(msg.conversationUrl), canonical);
+          register(buildRouteConversationIdFromUrl(msg.conversationUrl), canonical);
+          register(buildLegacyConversationIdFromUrl(msg.conversationUrl), canonical);
+          const nativeId = extractOfficialStarNativeId(msg.conversationUrl);
+          if (nativeId) {
+            register(nativeId, canonical);
+            register(buildRouteConversationIdFromUrl(`https://chatgpt.com/c/${nativeId}`), canonical);
+            register(
+              buildRouteConversationIdFromUrl(`https://chat.openai.com/c/${nativeId}`),
+              canonical,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  for (const [alias, target] of aliases.entries()) {
+    if (target === AMBIGUOUS_FAVORITE_ALIAS) aliases.delete(alias);
+  }
+  return aliases;
+}
+
+/**
+ * Collect unique `(conversationId, turnId)` entries across `favorites.shared` and `favorites.legacy`.
+ * Value is the latest `StarredMessage` when present in `shared`, or `null` when present only in `legacy`.
+ */
+export function collectUniqueFavorites(
+  favorites: LocalSections['favorites'],
+  aliasMap: ReadonlyMap<string, string> = buildFavoriteConversationAliasMap(favorites.shared),
+): Map<string, StarredMessage | null> {
+  const unique = new Map<string, StarredMessage | null>();
+  for (const [bucket, list] of Object.entries(favorites.shared.messages)) {
+    for (const msg of list) {
+      const canonical = canonicalSharedFavoriteConversationId(bucket, msg.conversationUrl);
+      const key = `${canonical}\u0000${msg.turnId}`;
+      const existing = unique.get(key);
+      if (!existing || msg.starredAt >= existing.starredAt) {
+        unique.set(key, msg);
+      }
+    }
+  }
+  for (const [legacyBucket, turnIds] of Object.entries(favorites.legacy)) {
+    const resolvedConv = aliasMap.get(legacyBucket) ?? legacyBucket;
+    for (const turnId of turnIds) {
+      const key = `${resolvedConv}\u0000${turnId}`;
+      if (!unique.has(key)) {
+        unique.set(key, null);
+      }
+    }
+  }
+  return unique;
+}
+
+export function countUniqueFavorites(favorites: LocalSections['favorites']): number {
+  return collectUniqueFavorites(favorites).size;
 }

@@ -54,11 +54,26 @@ const MAX_OBJECT_KEYS = 300;
 const MAX_ARRAY_ITEMS = 3000;
 const MAX_CLIMB = 80;
 const MAX_SEEDS = 20;
-// Hard wall-clock ceiling on one fiber walk so no conversation size can turn
-// the (synchronous) read into a perceptible stall. Whatever was collected
-// before the deadline still fills those turns; the rest degrade to the
-// existing "消息未加载" placeholder.
+// Cooperative deadline, checked inside value traversal as well as between
+// fibers. It cannot interrupt an individual synchronous property getter.
+// Already collected turns remain usable when the budget is exhausted.
 const MAX_SCAN_MS = 250;
+const MAX_VALUE_VISITS = 60000;
+const MAX_FALLBACK_TEXT = 1_000_000;
+
+interface ScanBudget {
+  deadline: number;
+  remaining: number;
+  steps: number;
+  stopped: boolean;
+}
+
+function canScan(budget: ScanBudget): boolean {
+  if (budget.stopped) return false;
+  budget.stopped = --budget.remaining < 0 ||
+    ((budget.steps++ & 63) === 0 && nowMs() >= budget.deadline);
+  return !budget.stopped;
+}
 
 function nowMs(): number {
   try {
@@ -84,13 +99,22 @@ function isMessageLike(o: Dict): boolean {
 }
 
 /** Join the string parts of a message `content`, mirroring the API parser. */
-function extractText(content: Dict): string {
+function extractText(content: Dict, budget: ScanBudget): string | null {
   const parts = content.parts;
   if (!Array.isArray(parts)) return '';
-  return parts
-    .filter((p): p is string => typeof p === 'string')
-    .join('\n')
-    .trim();
+  if (parts.length > MAX_ARRAY_ITEMS) return null;
+  const strings: string[] = [];
+  let length = 0;
+  for (const part of parts) {
+    if (!canScan(budget)) return null;
+    if (typeof part !== 'string') continue;
+    length += part.length + 1;
+    if (length > MAX_FALLBACK_TEXT) return null;
+    strings.push(part);
+  }
+  const text = strings.join('\n').trim();
+  if (nowMs() >= budget.deadline) { budget.stopped = true; return null; }
+  return text;
 }
 
 /**
@@ -98,7 +122,8 @@ function extractText(content: Dict): string {
  * for message-like objects, collecting them by id. Bounded in depth, breadth,
  * and via a shared `seen` set so cyclic fiber graphs terminate.
  */
-function collect(val: unknown, out: Map<string, FiberTurn>, seen: Set<object>, depth: number): void {
+function collect(val: unknown, out: Map<string, FiberTurn>, seen: Set<object>, depth: number, budget: ScanBudget): void {
+  if (!canScan(budget)) return;
   if (depth > MAX_VALUE_DEPTH) return;
   const d = asDict(val);
   if (!d) return;
@@ -109,22 +134,27 @@ function collect(val: unknown, out: Map<string, FiberTurn>, seen: Set<object>, d
     const id = d.id as string;
     if (!out.has(id)) {
       const author = d.author as Dict;
-      out.set(id, { id, role: String(author.role), text: extractText(d.content as Dict) });
+      // Only user turns feed this fallback. Never collect a truncated message
+      // and present it to the cache as if it were the complete prompt.
+      if (author.role === 'user') {
+        const text = extractText(d.content as Dict, budget);
+        if (text !== null) out.set(id, { id, role: 'user', text });
+      }
     }
     // Don't stop — a message can nest other messages (e.g. parentPromptMessage).
   }
 
   if (Array.isArray(val)) {
     const n = Math.min(val.length, MAX_ARRAY_ITEMS);
-    for (let i = 0; i < n; i++) collect(val[i], out, seen, depth + 1);
+    for (let i = 0; i < n && !budget.stopped; i++) collect(val[i], out, seen, depth + 1, budget);
     return;
   }
 
   let count = 0;
   for (const k in d) {
-    if (count++ > MAX_OBJECT_KEYS) break;
+    if (count++ >= MAX_OBJECT_KEYS || budget.stopped) break;
     try {
-      collect(d[k], out, seen, depth + 1);
+      collect(d[k], out, seen, depth + 1, budget);
     } catch {
       /* getter threw — skip */
     }
@@ -149,21 +179,31 @@ function fiberOf(node: Element): Dict | null {
 function readConversationFromFiber(): FiberTurn[] {
   const out = new Map<string, FiberTurn>();
   const seen = new Set<object>();
+  const deadline = nowMs() + MAX_SCAN_MS;
+  const valueBudget: ScanBudget = { deadline, remaining: MAX_VALUE_VISITS, steps: 0, stopped: false };
 
   const seeds: Element[] = [];
-  document.querySelectorAll('[data-message-author-role]').forEach((e) => seeds.push(e));
-  if (seeds.length === 0) document.querySelectorAll('article').forEach((e) => seeds.push(e));
+  const addSeeds = (selector: string): void => {
+    const matches = document.querySelectorAll(selector);
+    for (let index = 0; index < matches.length && seeds.length < MAX_SEEDS; index++) {
+      seeds.push(matches[index]);
+    }
+  };
+  addSeeds('[data-message-author-role]');
+  if (seeds.length === 0) addSeeds('article');
   const main = document.querySelector('main');
-  if (main) seeds.push(main);
+  if (main && seeds.length < MAX_SEEDS) seeds.push(main);
 
   // Climb each seed to a high ancestor fiber, then BFS down from there so we
   // cover the whole subtree once per distinct root.
   const roots = new Set<Dict>();
-  for (const el of seeds.slice(0, MAX_SEEDS)) {
+  for (const el of seeds) {
+    if (nowMs() >= deadline) return [];
     const f = fiberOf(el);
     if (!f) continue;
     let top = f;
     for (let c = 0; c < MAX_CLIMB; c++) {
+      if (nowMs() >= deadline) return [];
       const r = asDict(top.return);
       if (!r) break;
       top = r;
@@ -171,19 +211,16 @@ function readConversationFromFiber(): FiberTurn[] {
     roots.add(top);
   }
 
-  const deadline = nowMs() + MAX_SCAN_MS;
   let budget = MAX_FIBER_NODES;
   outer: for (const root of roots) {
     const queue: Dict[] = [root];
-    while (queue.length && budget-- > 0) {
-      // Wall-clock guard: bail (keeping partial results) before any stall.
-      // Check every 128 nodes — frequent enough that a heavy state can't blow
-      // far past the deadline, cheap enough to be noise.
-      if ((budget & 0x7f) === 0 && nowMs() > deadline) break outer;
-      const fib = queue.shift();
+    let cursor = 0;
+    while (cursor < queue.length && budget-- > 0) {
+      if (valueBudget.stopped || nowMs() >= deadline) break outer;
+      const fib = queue[cursor++];
       if (!fib) continue;
-      collect(fib.memoizedProps, out, seen, 0);
-      collect(fib.memoizedState, out, seen, 0);
+      collect(fib.memoizedProps, out, seen, 0, valueBudget);
+      collect(fib.memoizedState, out, seen, 0, valueBudget);
       const child = asDict(fib.child);
       if (child) queue.push(child);
       const sibling = asDict(fib.sibling);

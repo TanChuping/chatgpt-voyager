@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { processLongCodeBlocks, stopCodeBlockCollapse } from '../index';
+import { processLongCodeBlocks, startCodeBlockCollapse, stopCodeBlockCollapse } from '../index';
 
 /** ChatGPT 2026-09 code block: sticky header + scroller with `<code>` directly (no `<pre>`). */
 function renderAppShellCodeBlock(lines: number): HTMLElement {
@@ -49,4 +49,23 @@ describe('long code block collapse — 2026-09 layout', () => {
     expect(host.querySelector('.gv-code-block-toggle')).toBeNull();
     expect(host.hasAttribute('data-gv-code-collapsible')).toBe(false);
   });
+});
+
+it('releases the last viewer when navigating to a conversation without code', async () => {
+  vi.useFakeTimers();
+  const unobserve = vi.fn();
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+    unobserve = unobserve;
+  });
+  const host = renderAppShellCodeBlock(50);
+  const viewer = host.querySelector('.overflow-auto');
+  try {
+    startCodeBlockCollapse();
+    host.remove();
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(unobserve).toHaveBeenCalledWith(viewer);
+  } finally { stopCodeBlockCollapse(); vi.unstubAllGlobals(); vi.useRealTimers(); }
 });

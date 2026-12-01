@@ -16,12 +16,12 @@ function rect(left: number, top: number, width: number, height: number): DOMRect
   } as DOMRect;
 }
 
-describe('TimelineManager text pins', () => {
-  beforeEach(() => {
-    document.body.innerHTML = '';
-    localStorage.clear();
-  });
+beforeEach(() => {
+  document.body.replaceChildren();
+  localStorage.clear();
+});
 
+describe('TimelineManager text pins', () => {
   it('stores a text pin and marks the owning timeline dot', () => {
     const manager = new TimelineManager() as unknown as {
       conversationId: string;
@@ -277,4 +277,56 @@ describe('TimelineManager text pins', () => {
     expect(manager.selectedPinTurnId).toBeNull();
     expect(manager.updatePinControlsState).toHaveBeenCalled();
   });
+});
+
+
+const key = 'gptTimelineTextPins:gpt:conv:A';
+const prior = { id: 'old', turnId: 'one', xOffset: 4, extra: {historic: true} };
+const remote = { id: 'other', turnId: 'remote', xOffset: 9, text: 'another tab' };
+
+function createPinEditor() {
+  const instance = new TimelineManager() as unknown as {
+    conversationId: string;
+    loadTextPins(): Promise<void>;
+    removeTextPin(turnId: string, id: string): void;
+    addTextPin(
+      target: { marker: { id: string; element: HTMLElement }; xRatio: number; xOffset: number; yOffset: number },
+      x: number, y: number, element: HTMLElement,
+    ): void;
+  };
+  instance.conversationId = 'gpt:conv:A';
+  const element = document.createElement('div');
+  return { instance, add: () => instance.addTextPin({marker:{id:'two',element},xRatio:0.1,xOffset:1,yOffset:2},1,2,element) };
+}
+
+it.each([true,false])('keeps untouched entries and the original container when adding (array=%s)', async (array) => {
+  const { instance, add } = createPinEditor();
+  const encode = (pins: unknown[]) => JSON.stringify(array ? pins : {version:1,pins,extra:'keep'});
+  localStorage.setItem(key,encode([prior]));
+  await instance.loadTextPins();
+  // Another tab has already committed; its StorageEvent is still queued.
+  localStorage.setItem(key,encode([prior,remote]));
+  add();
+  const raw = JSON.parse(localStorage.getItem(key)!);
+  expect(Array.isArray(raw)).toBe(array);
+  if (!array) expect(raw.extra).toBe('keep');
+  const list = array ? raw : raw.pins;
+  expect(list).toHaveLength(3);
+  expect(list).toContainEqual(prior);
+  expect(list).toContainEqual(remote);
+  instance.removeTextPin('one','old');
+  const deleted = JSON.parse(localStorage.getItem(key)!);
+  const remaining = array ? deleted : deleted.pins;
+  expect(remaining).toEqual(expect.arrayContaining([remote, expect.objectContaining({ turnId: 'two' })]));
+  expect(remaining).toHaveLength(2);
+  if (!array) expect(deleted).toMatchObject({ version: 1, extra: 'keep' });
+});
+
+it('leaves unreadable and unsupported pin lists untouched', () => {
+  const { add } = createPinEditor();
+  for (const raw of ['<broken>', '{"historic":true}']) {
+    localStorage.setItem(key,raw);
+    add();
+    expect(localStorage.getItem(key)).toBe(raw);
+  }
 });

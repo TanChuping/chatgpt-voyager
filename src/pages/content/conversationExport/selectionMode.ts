@@ -22,13 +22,16 @@ import {
 } from '@/features/singleConvExport';
 import {
   collectLiveConversationMessages,
+  hasConflictingLiveAnswer,
   mergeLiveConversationMessages,
   rebuildConversationFromLive,
 } from '@/features/singleConvExport/liveSnapshot';
 import { isSimpleVisibleMessage } from '@/features/singleConvExport/simpleFilter';
 import { getTranslationSync } from '@/utils/i18n';
 
+import { findActiveConversationRoot } from '../chatgptDom';
 import { isChatGptResponseGenerating } from './generationState';
+import { requestFullConversationCapture } from './requestFullCapture';
 
 const HOST_CLASS = 'gv-export-pick-host';
 const HOST_SELECTED_CLASS = 'gv-export-pick-host--selected';
@@ -98,9 +101,13 @@ async function resolveExportFormat(): Promise<SingleConvExportFormat> {
 function buildUniverse(convId: string): SelectionUniverse | null {
   const capture = getConversationCaptureService();
   const live = collectLiveConversationMessages();
+  if (hasConflictingLiveAnswer(capture.getCapturedLinear(convId), live)) {
+    void requestFullConversationCapture(convId);
+    return null;
+  }
   const cached = capture.getLatest(convId);
   const linear = cached
-    ? capture.updateLatest(convId, mergeLiveConversationMessages(cached, live))
+    ? capture.updateLatest(convId, mergeLiveConversationMessages(cached, live, capture.getCapturedLinear(convId)))
     : live.length > 0
       ? capture.updateLatest(
           convId,
@@ -237,9 +244,14 @@ function syncLiveSelectionMessages(convId: string, roots?: Iterable<HTMLElement>
     new Map(live.map((item) => [item.message.messageId, item])).values(),
   );
   const capture = getConversationCaptureService();
+  if (hasConflictingLiveAnswer(capture.getCapturedLinear(convId), uniqueLive)) {
+    exitSelectionMode();
+    void requestFullConversationCapture(convId);
+    return;
+  }
   const cached = capture.getLatest(convId);
   if (cached && uniqueLive.length > 0) {
-    capture.updateLatest(convId, mergeLiveConversationMessages(cached, uniqueLive));
+    capture.updateLatest(convId, mergeLiveConversationMessages(cached, uniqueLive, capture.getCapturedLinear(convId)));
   }
 
   for (const item of uniqueLive) {
@@ -257,7 +269,7 @@ function makeBarButton(key: Parameters<typeof getTranslationSync>[0]): HTMLButto
   return b;
 }
 
-function buildBar(convId: string): void {
+function buildBar(convId: string, isCurrent: () => boolean): void {
   bar = document.createElement('div');
   bar.className = BAR_CLASS;
 
@@ -299,7 +311,7 @@ function buildBar(convId: string): void {
       return;
     }
     void resolveExportFormat().then((fmt) => {
-      if (!active) return;
+      if (!active || exportButton !== exportBtn || !isCurrent()) return;
       if (
         isChatGptResponseGenerating() &&
         [...selectedIds].some((messageId) => universe.assistant.has(messageId))
@@ -340,6 +352,10 @@ export function enterSelectionMode(convId: string): void {
     alert(t('singleConvExportGenerating'));
     return;
   }
+  const root = findActiveConversationRoot();
+  if (!root) return;
+  const path = location.pathname;
+  const isCurrent = () => location.pathname === path && findActiveConversationRoot() === root;
   const built = buildUniverse(convId);
   if (!built) {
     alert(t('singleConvExportSelectNotReady'));
@@ -353,13 +369,23 @@ export function enterSelectionMode(convId: string): void {
   selectionPolicy = null;
 
   document.body.classList.add('gv-export-pick-active');
-  buildBar(convId);
+  buildBar(convId, isCurrent);
   syncLiveSelectionMessages(convId);
 
+  const messageSelector = '[data-message-id][data-message-author-role]';
   observer = new MutationObserver((records) => {
+    if (!isCurrent()) {
+      exitSelectionMode();
+      return;
+    }
     for (const record of records) {
+      // domCompat adds the legacy attributes after a new virtual row mounts.
+      if (record.type === 'attributes' && record.target instanceof HTMLElement &&
+        root.contains(record.target) && record.target.matches(messageSelector)) {
+        observerRoots.add(record.target);
+      }
       for (const added of record.addedNodes) {
-        if (!(added instanceof HTMLElement)) continue;
+        if (!(added instanceof HTMLElement) || !root.contains(added)) continue;
         if (
           added.matches('[data-message-id][data-message-author-role]') ||
           added.querySelector('[data-message-id][data-message-author-role]')
@@ -374,11 +400,22 @@ export function enterSelectionMode(convId: string): void {
       const roots = Array.from(observerRoots);
       observerRoots.clear();
       if (!active) return;
-      syncLiveSelectionMessages(convId, roots);
+      if (!isCurrent()) { exitSelectionMode(); return; }
+      for (const [id, host] of idToHost) {
+        if (root.contains(host) && host.dataset.messageId === id) continue;
+        idToCheckbox.get(id)?.remove();
+        host.classList.remove(HOST_CLASS, HOST_SELECTED_CLASS);
+        idToHost.delete(id);
+        idToCheckbox.delete(id);
+      }
+      syncLiveSelectionMessages(convId, roots.filter(element => root.contains(element)));
       updateCount();
     }, 30);
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.body, {
+    childList: true, subtree: true, attributes: true,
+    attributeFilter: ['data-message-id', 'data-message-author-role', 'data-app-shell-active-page'],
+  });
 
   keydownHandler = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {

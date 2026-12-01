@@ -43,6 +43,7 @@ describe('inputCollapse', () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
     document.body.innerHTML = '';
+    window.history.replaceState({}, '', '/c/fixture');
 
     // Default mock for storage.get
     (chrome.storage.sync.get as unknown as Mock).mockImplementation(
@@ -63,7 +64,8 @@ describe('inputCollapse', () => {
   });
 
   async function createMockContainer(content: string = ''): Promise<HTMLElement> {
-    const container = document.createElement('div');
+    const container = document.createElement('form');
+    container.dataset.type = 'unified-composer';
     // Don't pre-mark as processed - let MutationObserver handle it
     container.className = 'element-to-collapse';
     // Set a background color so getInputContainer will find it
@@ -86,6 +88,19 @@ describe('inputCollapse', () => {
 
     return container;
   }
+
+  it('only collapses the composer when its transcript ancestor has a solid background', async () => {
+    (chrome.storage.sync.get as unknown as Mock).mockImplementation((_defaults, cb) => cb({
+      [StorageKeys.INPUT_COLLAPSE_ENABLED]: true,
+      [StorageKeys.INPUT_COLLAPSE_WHEN_NOT_EMPTY]: true,
+    }));
+    document.body.innerHTML = '<main style="background-color: black"><article>History</article><form data-type="unified-composer"><div id="prompt-textarea" contenteditable="true"></div></form></main>';
+    const feature = await import('../index');
+    feature.startInputCollapse();
+    feature.collapseInput();
+    expect(document.querySelector('main')!.classList.contains('gv-input-collapsed')).toBe(false);
+    expect(document.querySelector('form')!.classList.contains('gv-input-collapsed')).toBe(true);
+  });
 
   describe('Feature disabled', () => {
     it('does not initialize when feature is disabled', async () => {
@@ -132,7 +147,7 @@ describe('inputCollapse', () => {
       Object.defineProperty(focusOutEvent, 'relatedTarget', { value: null, writable: false });
       container.dispatchEvent(focusOutEvent);
 
-      vi.advanceTimersByTime(200);
+      vi.advanceTimersByTime(250);
 
       expect(container.classList.contains('gv-input-collapsed')).toBe(true);
     });
@@ -144,7 +159,7 @@ describe('inputCollapse', () => {
       Object.defineProperty(focusOutEvent, 'relatedTarget', { value: null, writable: false });
       container.dispatchEvent(focusOutEvent);
 
-      vi.advanceTimersByTime(200);
+      vi.advanceTimersByTime(250);
 
       expect(container.classList.contains('gv-input-collapsed')).toBe(false);
     });
@@ -156,7 +171,7 @@ describe('inputCollapse', () => {
       const focusOutEvent = new Event('focusout', { bubbles: true });
       Object.defineProperty(focusOutEvent, 'relatedTarget', { value: null, writable: false });
       container.dispatchEvent(focusOutEvent);
-      vi.advanceTimersByTime(200);
+      vi.advanceTimersByTime(250);
       expect(container.classList.contains('gv-input-collapsed')).toBe(true);
 
       // Then click to expand
@@ -190,7 +205,7 @@ describe('inputCollapse', () => {
       Object.defineProperty(focusOutEvent, 'relatedTarget', { value: null, writable: false });
       container.dispatchEvent(focusOutEvent);
 
-      vi.advanceTimersByTime(200);
+      vi.advanceTimersByTime(250);
 
       expect(container.classList.contains('gv-input-collapsed')).toBe(true);
     });
@@ -202,7 +217,7 @@ describe('inputCollapse', () => {
       Object.defineProperty(focusOutEvent, 'relatedTarget', { value: null, writable: false });
       container.dispatchEvent(focusOutEvent);
 
-      vi.advanceTimersByTime(200);
+      vi.advanceTimersByTime(250);
 
       expect(container.classList.contains('gv-input-collapsed')).toBe(true);
     });
@@ -214,7 +229,7 @@ describe('inputCollapse', () => {
       const focusOutEvent = new Event('focusout', { bubbles: true });
       Object.defineProperty(focusOutEvent, 'relatedTarget', { value: null, writable: false });
       container.dispatchEvent(focusOutEvent);
-      vi.advanceTimersByTime(200);
+      vi.advanceTimersByTime(250);
       expect(container.classList.contains('gv-input-collapsed')).toBe(true);
 
       // Verify content is preserved

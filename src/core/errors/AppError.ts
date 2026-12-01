@@ -71,6 +71,13 @@ export class StorageError extends AppError {
   }
 }
 
+/** Storage reads distinguish an absent key from a store that could not be read. */
+export class StorageKeyMissingError extends StorageError {
+  constructor(key: string) {
+    super(ErrorCode.STORAGE_READ_FAILED, `Key not found: ${key}`, { key });
+  }
+}
+
 export class DOMError extends AppError {
   constructor(code: ErrorCode, message: string, context?: ErrorContext, originalError?: Error) {
     super(code, message, context, originalError);

@@ -21,9 +21,10 @@
  * helper, so a user running the extension in Chinese sees "临时反悔"
  * and an English user sees "Regret temp chat" — no bilingual cramming.
  */
+import { findActivePageScope } from '../shared/activePage';
 import { buildClonedButtonClassName } from '../shared/clonedButtonClass';
 import { t } from './i18n';
-import { runTempChatRegret } from './orchestrator';
+import { isInTemporaryChatMode, runTempChatRegret } from './orchestrator';
 
 const TAG = 'data-gv-temp-regret-btn';
 
@@ -37,22 +38,6 @@ const TEMP_TOGGLE_SELECTOR =
 // options button is there).
 const ANCHOR_SELECTOR =
   TEMP_TOGGLE_SELECTOR + ', [data-testid="conversation-options-button"]';
-
-function isTempModeActive(): boolean {
-  try {
-    if (new URLSearchParams(window.location.search).get('temporary-chat') === 'true') {
-      return true;
-    }
-  } catch {
-    /* ignore */
-  }
-  // No URL signal — fall back to checking the toggle's aria-label
-  // (which says "关闭..." / "Close..." in temp mode).
-  const toggle = document.querySelector<HTMLElement>(TEMP_TOGGLE_SELECTOR);
-  if (!toggle) return false;
-  const label = (toggle.getAttribute('aria-label') || '').toLowerCase();
-  return label.includes('关闭') || label.includes('close');
-}
 
 function buildIcon(): SVGSVGElement {
   // Curved "undo" arrow — visual shorthand for "regret/take back".
@@ -119,9 +104,10 @@ interface Anchor {
 function findAnchor(): Anchor | null {
   // Prefer the temp toggle (pre-message), fall back to options button
   // (post-message). Both occupy the same top-right slot in the header.
+  const scope = findActivePageScope();
   const temp =
-    document.querySelector<HTMLElement>(TEMP_TOGGLE_SELECTOR) ||
-    document.querySelector<HTMLElement>('[data-testid="conversation-options-button"]');
+    scope?.querySelector<HTMLElement>(TEMP_TOGGLE_SELECTOR) ||
+    scope?.querySelector<HTMLElement>('[data-testid="conversation-options-button"]');
   if (!temp || !temp.parentElement) return null;
   // Always anchor on the temp-toggle's wrapper (the span). Both this
   // button and the announcement button anchor here — natural insertion
@@ -138,12 +124,18 @@ function findAnchor(): Anchor | null {
   return { parent: temp.parentElement, before: temp, styleSource: temp };
 }
 
+function removeButton(button: HTMLElement): void {
+  fitObservers.get(button)?.disconnect();
+  fitObservers.delete(button);
+  button.remove();
+}
+
 function removeAll(): void {
-  document.querySelectorAll(`[${TAG}]`).forEach((b) => b.remove());
+  document.querySelectorAll<HTMLElement>(`[${TAG}]`).forEach(removeButton);
 }
 
 function injectIfNeeded(): void {
-  if (!isTempModeActive()) {
+  if (!isInTemporaryChatMode()) {
     removeAll();
     return;
   }
@@ -155,10 +147,11 @@ function injectIfNeeded(): void {
   const allExisting = Array.from(document.querySelectorAll<HTMLButtonElement>(`[${TAG}]`));
   if (allExisting.length > 0) {
     const survivor = allExisting[0];
-    for (let i = 1; i < allExisting.length; i++) allExisting[i].remove();
+    for (let i = 1; i < allExisting.length; i++) removeButton(allExisting[i]);
     if (survivor.parentElement !== parent || survivor.nextSibling !== before) {
       try {
         parent.insertBefore(survivor, before);
+        watchRowFit(survivor);
       } catch {
         /* `before` detached — next mutation tick will retry. */
       }
@@ -249,7 +242,7 @@ function watchRowFit(btn: HTMLElement): void {
 }
 
 let observer: MutationObserver | null = null;
-let scheduled = false;
+let scheduled: number | null = null;
 
 /**
  * Throttle injectIfNeeded to once per animation frame. ChatGPT does a
@@ -261,10 +254,10 @@ let scheduled = false;
  * that fast and any missed mutation gets re-checked on the next frame.
  */
 function scheduleInject(): void {
-  if (scheduled) return;
-  scheduled = true;
-  requestAnimationFrame(() => {
-    scheduled = false;
+  if (scheduled !== null) return;
+  scheduled = requestAnimationFrame(() => {
+    scheduled = null;
+    if (!observer) return;
     try {
       injectIfNeeded();
     } catch (err) {
@@ -288,12 +281,14 @@ export function startTempChatRegretButton(): void {
   injectIfNeeded();
   if (observer) return;
   observer = new MutationObserver(() => scheduleInject());
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-app-shell-active-page'] });
 }
 
 export function stopTempChatRegretButton(): void {
   window.removeEventListener('voyager:language-changed', refreshLocaleLabel);
   observer?.disconnect();
   observer = null;
+  if (scheduled !== null) cancelAnimationFrame(scheduled);
+  scheduled = null;
   removeAll();
 }

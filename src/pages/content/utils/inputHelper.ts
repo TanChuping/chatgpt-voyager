@@ -39,7 +39,7 @@ export function setInputText(input: HTMLElement, text: string): void {
   }
 
   // Use insertText to work with Quill's state management
-  const success = document.execCommand('insertText', false, text);
+  const success = document.execCommand?.('insertText', false, text);
   if (!success) {
     // Fallback: set textContent directly
     input.textContent = text;

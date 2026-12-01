@@ -10,6 +10,8 @@ describe('PDFPrintService', () => {
       /* ignore */
     }
     vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     document.body.innerHTML = '';
     document.title = 'ChatGPT';
     try {
@@ -33,6 +35,9 @@ describe('PDFPrintService', () => {
     await vi.advanceTimersByTimeAsync(100);
     await exportPromise;
 
+    const css = document.getElementById('gv-pdf-print-styles')?.textContent;
+    expect(css).toContain('body.gv-pdf-printing > *:not(#gv-pdf-print-container)');
+    expect(css).toContain('.katex .vlist-t');
     expect(window.print).toHaveBeenCalledOnce();
     expect(document.getElementById('gv-pdf-print-container')).toBeTruthy();
 
@@ -40,51 +45,17 @@ describe('PDFPrintService', () => {
     expect(document.getElementById('gv-pdf-print-container')).toBeNull();
   });
 
-  it('injects print rules scoped by pdf printing class with white page reset', async () => {
+  it('prints on Safari even when a remote image never finishes loading', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Version/17.0 Safari/605.1.15');
+    vi.spyOn(navigator, 'vendor', 'get').mockReturnValue('Apple Computer, Inc.');
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
     window.print = vi.fn();
-
-    await PDFPrintService.export([{ user: 'u', assistant: 'a', starred: false }], {
-      url: 'https://gemini.google.com/app/x',
-      exportedAt: new Date().toISOString(),
-      count: 1,
-      title: 'Scoped Print Styles',
+    const assistantElement = document.createElement('div');
+    assistantElement.innerHTML = '<img src="https://example.com/image.png" alt="image">';
+    await PDFPrintService.export([{ user: 'question', assistant: 'answer', assistantElement, starred: false }], {
+      url: 'https://chatgpt.com/c/test', exportedAt: new Date().toISOString(), count: 1,
     });
-
-    const style = document.getElementById('gv-pdf-print-styles');
-    const styleText = style?.textContent || '';
-
-    expect(styleText).toContain('body.gv-pdf-printing > *:not(#gv-pdf-print-container)');
-    expect(styleText).toContain('html,');
-    expect(styleText).toContain('body {');
-    expect(styleText).toContain('background: #fff !important;');
-  });
-
-  it('uses the compact ChatGPT-like layout for conversation PDFs', async () => {
-    document.title = 'Export test - ChatGPT';
-    window.print = vi.fn();
-
-    await PDFPrintService.export(
-      [{ user: 'A short question', assistant: 'A useful answer', starred: false }],
-      {
-        url: 'https://chatgpt.com/c/abc',
-        exportedAt: new Date().toISOString(),
-        count: 1,
-        title: 'Export test',
-      },
-    );
-
-    const documentRoot = document.querySelector('.gv-print-document--chatgpt');
-    const styleText = document.getElementById('gv-pdf-print-styles')?.textContent ?? '';
-
-    expect(documentRoot).toBeTruthy();
-    expect(styleText).toContain('.gv-print-document--chatgpt');
-    expect(styleText).toContain('border-radius: 18px 18px 4px 18px;');
-    expect(styleText).toContain('border: 1px solid #d1d5db;');
-    expect(styleText).toContain('background: #f7f7f8;');
-    expect(styleText).toContain('display: table-header-group !important;');
-    expect(styleText).toContain('page-break-after: auto;');
-    expect(styleText).toContain('list-style: disc outside !important;');
-    expect(styleText).toContain('.gv-print-cover-title::before');
+    expect(window.print).toHaveBeenCalledOnce();
   });
 
   it('falls back to captured text when rich user HTML extraction is empty', async () => {
@@ -113,66 +84,6 @@ describe('PDFPrintService', () => {
     );
   });
 
-  it('injects descendant display override to survive immersive-mode print rules', async () => {
-    window.print = vi.fn();
-
-    await PDFPrintService.export([{ user: 'u', assistant: 'a', starred: false }], {
-      url: 'https://gemini.google.com/app/x',
-      exportedAt: new Date().toISOString(),
-      count: 1,
-      title: 'Immersive Print Override',
-    });
-
-    const style = document.getElementById('gv-pdf-print-styles');
-    const styleText = style?.textContent || '';
-
-    expect(styleText).toMatch(
-      /body\.gv-pdf-printing #gv-pdf-print-container \*\s*\{\s*display:\s*revert !important;/,
-    );
-  });
-
-  it('restores KaTeX layout primitives after immersive-mode display override', async () => {
-    window.print = vi.fn();
-
-    await PDFPrintService.export([{ user: 'u', assistant: 'a', starred: false }], {
-      url: 'https://gemini.google.com/app/x',
-      exportedAt: new Date().toISOString(),
-      count: 1,
-      title: 'KaTeX Print Layout',
-    });
-
-    const style = document.getElementById('gv-pdf-print-styles');
-    const styleText = style?.textContent || '';
-
-    expect(styleText).toContain('.katex .vlist-t');
-    expect(styleText).toContain('display: inline-table !important;');
-    expect(styleText).toContain('.katex .vlist-r');
-    expect(styleText).toContain('display: table-row !important;');
-    expect(styleText).toContain('.katex .vlist,');
-    expect(styleText).toContain('.katex .vlist-s');
-    expect(styleText).toContain('display: table-cell !important;');
-    expect(styleText).toContain('.gv-print-turn-text .katex');
-    expect(styleText).toContain('line-height: 1.2 !important;');
-  });
-
-  it('keeps cover page centered under immersive-mode display override', async () => {
-    window.print = vi.fn();
-
-    await PDFPrintService.export([{ user: 'u', assistant: 'a', starred: false }], {
-      url: 'https://gemini.google.com/app/x',
-      exportedAt: new Date().toISOString(),
-      count: 1,
-      title: 'Centered Cover',
-    });
-
-    const style = document.getElementById('gv-pdf-print-styles');
-    const styleText = style?.textContent || '';
-
-    expect(styleText).toMatch(
-      /body\.gv-pdf-printing #gv-pdf-print-container \.gv-print-cover-page\s*\{[\s\S]*display:\s*flex !important;/,
-    );
-  });
-
   it('reuses conversation print markup for document PDF content', async () => {
     document.title = 'Original Title';
     window.print = vi.fn();
@@ -194,21 +105,6 @@ describe('PDFPrintService', () => {
     expect(coverTitle?.textContent).toContain('Deep Research Report');
     expect(turnText?.textContent).toContain('HTML heading');
     expect(turnText?.textContent).not.toContain('Markdown heading');
-  });
-
-  it('uses classed div containers instead of semantic print tags', async () => {
-    window.print = vi.fn();
-
-    await PDFPrintService.export([{ user: 'u', assistant: 'a', starred: false }], {
-      url: 'https://gemini.google.com/app/x',
-      exportedAt: new Date().toISOString(),
-      count: 1,
-      title: 'No Semantic Tags',
-    });
-
-    const container = document.getElementById('gv-pdf-print-container');
-    expect(container).toBeTruthy();
-    expect(container?.querySelector('header, main, article, footer')).toBeNull();
   });
 
   it('normalizes metadata title suffix when page title is generic', async () => {
@@ -342,4 +238,19 @@ describe('PDFPrintService', () => {
     }).not.toThrow();
     expect(title).toBe('Encoded conversation title');
   });
+});
+
+it('restores the document immediately if afterprint is delivered inside window.print', async () => {
+  vi.useFakeTimers();
+  try {
+    document.title = 'Original title';
+    window.print = vi.fn(() => window.dispatchEvent(new Event('afterprint')));
+    const operation = PDFPrintService.export([{user:'question',assistant:'answer',starred:false}], {
+      title:'Transcript',url:location.href,count:1,exportedAt:new Date().toISOString()
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    await operation;
+    expect(document.getElementById('gv-pdf-print-container')).toBeNull();
+    expect(document.title).toBe('Original title');
+  } finally { window.dispatchEvent(new Event('afterprint')); vi.useRealTimers(); }
 });

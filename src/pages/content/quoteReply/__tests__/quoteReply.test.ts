@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getBrowserName } from '@/core/utils/browser';
 
-import { expandInputCollapseIfNeeded } from '../../inputCollapse/index';
+import { expandInputCollapseIfNeeded } from '../../shared/inputCollapseBridge';
 import { startQuoteReply } from '../index';
 
-vi.mock('../../inputCollapse/index', () => ({
+vi.mock('../../shared/inputCollapseBridge', () => ({
   expandInputCollapseIfNeeded: vi.fn(),
 }));
 
@@ -72,6 +72,7 @@ function triggerQuoteReply() {
 describe('quote reply', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.mocked(expandInputCollapseIfNeeded).mockClear();
     vi.mocked(getBrowserName).mockReturnValue('Chrome/Chromium');
     activeElement = document.body;
 
@@ -146,6 +147,20 @@ describe('quote reply', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     document.body.innerHTML = '';
+  });
+
+  it.each(['stop', 'route'])('discards a pending insertion after %s', (reason) => {
+    const cleanup = startQuoteReply();
+    try {
+      selectSourceText();
+      document.dispatchEvent(new MouseEvent('mouseup'));
+      vi.runAllTimers();
+      document.querySelector<HTMLElement>('.gv-quote-btn')!.dispatchEvent(new MouseEvent('mousedown'));
+      if (reason === 'stop') cleanup();
+      else window.history.pushState({}, '', '/c/other');
+      vi.runAllTimers();
+      expect(document.getElementById('input')?.textContent).toBe('');
+    } finally { cleanup(); window.history.replaceState({}, '', '/'); }
   });
 
   it('expands input collapse when using quote reply', () => {

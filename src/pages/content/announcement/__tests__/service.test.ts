@@ -613,6 +613,22 @@ describe('V2 language, failure and storage compatibility', () => {
     });
   });
 
+  it('overlapping refreshes resolve from their one feed even when the cache cannot be written', async () => {
+    const rejectCache = vi.spyOn(chrome.storage.local, 'set').mockImplementation(() => { throw new Error('cache storage unavailable'); });
+    let calls = 0;
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      // A finite sentinel avoids running any unbounded retry in a failing test.
+      if (++calls > 3) return new Response('', { status: 503 });
+      return new Response(JSON.stringify(sample('A')), { status: 200 });
+    });
+    try {
+      const both = await Promise.all([refreshSnapshot(true), refreshSnapshot(true)]);
+      expect(calls).toBe(1);
+      expect(both.map(value => value.current?.id)).toEqual(['A', 'A']);
+      expect(local[StorageKeys.ANNOUNCEMENT_CACHE_V2]).toBeUndefined();
+    } finally { fetch.mockRestore(); rejectCache.mockRestore(); }
+  });
+
   it('concurrent refreshes coalesce and late results use the final language choice', async () => {
     let complete!: (value: Response) => void;
     fetchSpy.mockImplementationOnce(

@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,8 +18,6 @@ vi.mock('@/utils/i18n', () => ({
 }));
 
 const source = multilingual.current;
-const css = readFileSync(path.resolve('public/contentStyle.css'), 'utf8');
-const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 let handle: ModalHandle | undefined;
 let media: MediaQueryList;
 const card = () => document.querySelector<HTMLElement>('.gv-announcement-modal')!;
@@ -235,64 +232,4 @@ describe('announcement visual integration and unchanged reader behavior', () => 
     );
     expect(card().querySelector('time')!.dateTime).toBe(source.publishedAt);
   });
-
-  it.each(
-    (['light', 'dark'] as const).flatMap((theme) =>
-      (['ru', 'de', 'fr'] as const).map((language) => ({ theme, language })),
-    ),
-  )(
-    'serializes production modal/CSS with actual long $language copy in $theme mode',
-    async ({ theme, language }) => {
-      panel(theme);
-      open(language);
-      const markdown = card().querySelector('.gv-announcement-modal__markdown')!;
-      await vi.waitFor(() => expect(markdown.querySelector('p, ul, h1, h2, h3')).not.toBeNull());
-      expect(card().lang).toBe(language);
-      expect(card().querySelector('.gv-announcement-modal__title')!.textContent).toBe(
-        source.locales[language]!.title,
-      );
-      expect(card().querySelector('.gv-announcement-modal__summary')!.textContent).toBe(
-        source.locales[language]!.summary,
-      );
-      expect(markdown.textContent!.length).toBeGreaterThan(1000);
-      const directory = process.env.VOYAGER_ANNOUNCEMENT_VISUAL_DIR;
-      if (!directory) return;
-      mkdirSync(directory, { recursive: true });
-      const filename = `announcement-${theme}-${language}.html`;
-      const metadata = {
-        type: 'static DOM/CSS fixture; controls are not wired after serialization',
-        generatedAt: new Date().toISOString(),
-        language,
-        theme,
-        announcementId: source.id,
-        css: {
-          source: 'extension/public/contentStyle.css',
-          sha256: hash(css),
-          bytes: Buffer.byteLength(css),
-        },
-        renderer: {
-          source: 'extension/src/pages/content/announcement/modal.ts',
-          sha256: hash(
-            readFileSync(path.resolve('src/pages/content/announcement/modal.ts'), 'utf8'),
-          ),
-        },
-        bodyTextCharacters: markdown.textContent!.length,
-        htmlFile: filename,
-      };
-      const html = `<!doctype html>
-<html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Announcement visual fixture — ${theme} / ${language}</title>
-<style>${css}</style>
-<style>body{margin:0;background:${theme === 'dark' ? '#1c1c1c' : '#f4f4f5'};min-height:100vh}.fixture-label{position:fixed;z-index:2147483647;inset:10px 12px auto;text-align:center;color:${theme === 'dark' ? '#ececec' : '#18181b'};font:11px/1.4 system-ui,sans-serif;pointer-events:none}</style>
-</head><body><aside class="fixture-label">STATIC FIXTURE · production modal DOM / CSS · ${theme} / ${language} · scrollable; buttons not wired</aside>
-${backdrop().outerHTML}
-<script type="application/json" id="fixture-metadata">${JSON.stringify(metadata, null, 2)}</script>
-</body></html>`;
-      writeFileSync(path.join(directory, filename), html);
-      writeFileSync(
-        path.join(directory, filename.replace('.html', '.json')),
-        `${JSON.stringify(metadata, null, 2)}\n`,
-      );
-    },
-  );
 });

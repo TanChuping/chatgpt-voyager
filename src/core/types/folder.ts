@@ -58,9 +58,3 @@ export interface FolderDragData extends BaseDragData {
 }
 
 export type DragData = ConversationDragData | FolderDragData;
-
-export interface GemConfig {
-  readonly id: string;
-  readonly name: string;
-  readonly icon: string;
-}

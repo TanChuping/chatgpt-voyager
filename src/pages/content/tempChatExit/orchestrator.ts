@@ -29,6 +29,9 @@
  */
 import { replaceMathWithLatex } from '@/core/utils/latexFromDom';
 
+import { findChatInput } from '../chatInput';
+import { findActivePageScope } from '../shared/activePage';
+import { findActiveConversationRoot, findActiveConversationScrollContainer } from '../chatgptDom';
 import { t } from './i18n';
 import {
   type ExtractedTurn,
@@ -46,7 +49,17 @@ const TURN_SELECTOR = '[data-message-author-role="user"], [data-message-author-r
 const TEMP_TOGGLE_SELECTOR =
   '[data-testid="temporary-chat-toggle"], button[aria-label*="临时聊天"], button[aria-label*="temporary chat" i]';
 
-const INPUT_SELECTOR = '#prompt-textarea, [contenteditable="true"][role="textbox"]';
+function isHandoffDestination(): boolean {
+  const path = location.pathname;
+  return (path === '/' || /^\/g\/[^/]+\/?$/.test(path)) && !isInTemporaryChatMode();
+}
+
+function destinationInput(): HTMLElement | null {
+  if (!isHandoffDestination()) return null;
+  const root = findActiveConversationRoot();
+  if (!root || root.querySelector(TURN_SELECTOR)) return null;
+  return findChatInput();
+}
 
 const MODAL_CLASS = 'gv-temp-regret-modal';
 const BACKDROP_CLASS = 'gv-temp-regret-modal__backdrop';
@@ -95,7 +108,7 @@ export function isInTemporaryChatMode(): boolean {
   } catch {
     /* malformed URL — fall through to DOM check */
   }
-  const toggle = document.querySelector<HTMLElement>(TEMP_TOGGLE_SELECTOR);
+  const toggle = findActivePageScope()?.querySelector<HTMLElement>(TEMP_TOGGLE_SELECTOR);
   if (!toggle) return false;
   // The label flips: "关闭临时聊天" / "Close temporary chat" when temp
   // mode IS active; "开启..." / "Start temporary chat" when it is not.
@@ -108,22 +121,36 @@ export function isInTemporaryChatMode(): boolean {
 /* ---------------------------------------------------------------- */
 
 function findScrollContainer(): HTMLElement | null {
-  // Walk up from any visible turn until we hit an ancestor whose
-  // scrollHeight exceeds clientHeight AND has scrollable overflow-y.
-  const anyTurn = document.querySelector<HTMLElement>(TURN_SELECTOR);
-  let n: HTMLElement | null = anyTurn?.parentElement ?? null;
-  while (n && n !== document.body) {
-    const cs = window.getComputedStyle(n);
-    if (
-      (cs.overflowY === 'auto' || cs.overflowY === 'scroll') &&
-      n.scrollHeight > n.clientHeight + 4
-    ) {
-      return n;
-    }
-    n = n.parentElement;
-  }
-  const scrolling = document.scrollingElement;
-  return scrolling instanceof HTMLElement ? scrolling : null;
+  return findActiveConversationScrollContainer();
+}
+
+function scrollBounds(target: HTMLElement): { top: number; bottom: number } {
+  const range = Math.max(0, target.scrollHeight - target.clientHeight);
+  return window.getComputedStyle(target).flexDirection === 'column-reverse'
+    ? { top: -range, bottom: 0 }
+    : { top: 0, bottom: range };
+}
+
+function isGenerationActive(root: HTMLElement): boolean {
+  const page = root.closest('[data-app-shell-active-page]');
+  if (page) return page.querySelector(GENERATION_ACTIVE_SELECTOR) !== null;
+  // Older layouts may keep the composer/footer outside main. Ignore controls
+  // belonging to another retained main, while retaining those page-level ones.
+  return Array.from(document.querySelectorAll<HTMLElement>(GENERATION_ACTIVE_SELECTOR)).some(
+    (control) => {
+      const owner = control.closest('main');
+      if (owner && owner !== root) return false;
+      for (let node: HTMLElement | null = control; node; node = node.parentElement) {
+        if (
+          node.hidden ||
+          node.hasAttribute('inert') ||
+          node.getAttribute('aria-hidden') === 'true' ||
+          window.getComputedStyle(node).display === 'none'
+        ) return false;
+      }
+      return true;
+    },
+  );
 }
 
 function normalizeTurnText(el: HTMLElement): string {
@@ -213,7 +240,10 @@ function readTurnOrder(el: HTMLElement, fallback: number): number {
   return readVirtualPosition(wrapper || el)?.order ?? fallback;
 }
 
-export function collectMountedTempChatTurns(root: ParentNode = document): TurnSnapshot[] {
+export function collectMountedTempChatTurns(
+  root: ParentNode | null = findActiveConversationRoot(),
+): TurnSnapshot[] {
+  if (!root) return [];
   const nodes = Array.from(root.querySelectorAll<HTMLElement>(TURN_SELECTOR));
   const snapshots = new Map<string, TurnSnapshot>();
   nodes.forEach((el, index) => {
@@ -254,6 +284,8 @@ async function waitForStableBottom(
   target: HTMLElement | null,
   collected: Map<string, TurnSnapshot>,
   onProgress: (turnsLoaded: number) => void,
+  root: HTMLElement,
+  ensureCurrent: () => void,
 ): Promise<void> {
   let stableSamples = 0;
   let samples = 0;
@@ -262,12 +294,13 @@ async function waitForStableBottom(
 
   while (stableSamples < BOTTOM_STABLE_SAMPLES) {
     await sleep(COLLECTION_SETTLE_MS);
-    if (target) target.scrollTop = Math.max(0, target.scrollHeight - target.clientHeight);
-    const mounted = collectMountedTempChatTurns();
+    ensureCurrent();
+    if (target) target.scrollTop = scrollBounds(target).bottom;
+    const mounted = collectMountedTempChatTurns(root);
     mergeTurnSnapshots(collected, mounted);
     onProgress(collected.size);
     const signature = mountedSignature(mounted, target?.scrollHeight ?? 0);
-    const generationActive = document.querySelector(GENERATION_ACTIVE_SELECTOR) !== null;
+    const generationActive = isGenerationActive(root);
     if (!generationActive && signature === previousSignature) stableSamples += 1;
     else stableSamples = 0;
     previousSignature = signature;
@@ -288,13 +321,23 @@ async function waitForStableBottom(
 export async function collectAllTempChatTurns(
   onProgress: (turnsLoaded: number) => void,
 ): Promise<ExtractedTurn[]> {
+  const root = findActiveConversationRoot();
+  if (!root) return [];
+  const route = location.pathname + location.search;
   const target = findScrollContainer();
+  const isCurrent = () =>
+    location.pathname + location.search === route &&
+    findActiveConversationRoot() === root &&
+    (!target || target.isConnected);
+  const ensureCurrent = () => {
+    if (!isCurrent()) throw new DOMException('Conversation changed during collection.', 'AbortError');
+  };
   const collected = new Map<string, TurnSnapshot>();
 
   if (!target || target.scrollHeight <= target.clientHeight + 4) {
-    mergeTurnSnapshots(collected, collectMountedTempChatTurns());
+    mergeTurnSnapshots(collected, collectMountedTempChatTurns(root));
     onProgress(collected.size);
-    await waitForStableBottom(null, collected, onProgress);
+    await waitForStableBottom(null, collected, onProgress, root, ensureCurrent);
     return [...collected.values()]
       .sort((left, right) => left.order - right.order)
       .map(({ role, text }) => ({ role, text }));
@@ -302,14 +345,15 @@ export async function collectAllTempChatTurns(
 
   const originalTop = target.scrollTop;
   try {
-    target.scrollTop = 0;
+    target.scrollTop = scrollBounds(target).top;
     let stableAtTop = 0;
     let samples = 0;
     let previousSignature = '';
     const maximumSamples = Math.ceil(15_000 / COLLECTION_SETTLE_MS);
     while (stableAtTop < TOP_STABLE_SAMPLES) {
       await sleep(COLLECTION_SETTLE_MS);
-      const mounted = collectMountedTempChatTurns();
+      ensureCurrent();
+      const mounted = collectMountedTempChatTurns(root);
       // Prepending history shifts position-derived fallback identities. Keep
       // only the latest top window until its shape has settled.
       collected.clear();
@@ -317,13 +361,17 @@ export async function collectAllTempChatTurns(
       onProgress(collected.size);
       const signature = mountedSignature(mounted, target.scrollHeight);
       const historyLoading = target.querySelector(TOP_LOADING_SELECTOR) !== null;
-      if (!historyLoading && signature === previousSignature && target.scrollTop <= 1) {
+      if (
+        !historyLoading &&
+        signature === previousSignature &&
+        target.scrollTop <= scrollBounds(target).top + 1
+      ) {
         stableAtTop += 1;
       } else {
         stableAtTop = 0;
       }
       previousSignature = signature;
-      target.scrollTop = 0;
+      target.scrollTop = scrollBounds(target).top;
       samples += 1;
       if (samples >= maximumSamples) {
         throw new TempChatCollectionError(
@@ -336,23 +384,25 @@ export async function collectAllTempChatTurns(
     let steps = 0;
     let stalled = 0;
     while (steps < COLLECTION_MAX_STEPS) {
-      mergeTurnSnapshots(collected, collectMountedTempChatTurns());
+      ensureCurrent();
+      mergeTurnSnapshots(collected, collectMountedTempChatTurns(root));
       onProgress(collected.size);
-      const maximum = Math.max(0, target.scrollHeight - target.clientHeight);
+      const maximum = scrollBounds(target).bottom;
       if (target.scrollTop >= maximum - 2) break;
 
       const previousTop = target.scrollTop;
       const step = Math.max(320, Math.floor(target.clientHeight * 0.72));
       target.scrollTop = Math.min(maximum, previousTop + step);
       await sleep(COLLECTION_SETTLE_MS);
+      ensureCurrent();
       stalled = target.scrollTop <= previousTop + 1 ? stalled + 1 : 0;
       if (stalled >= 3) break;
       steps += 1;
     }
 
-    mergeTurnSnapshots(collected, collectMountedTempChatTurns());
+    mergeTurnSnapshots(collected, collectMountedTempChatTurns(root));
     onProgress(collected.size);
-    let maximum = Math.max(0, target.scrollHeight - target.clientHeight);
+    let maximum = scrollBounds(target).bottom;
     if (target.scrollTop < maximum - 2) {
       throw new TempChatCollectionError(
         `conversation collection stopped early (${collected.size} messages found)`,
@@ -360,8 +410,8 @@ export async function collectAllTempChatTurns(
         collected.size,
       );
     }
-    await waitForStableBottom(target, collected, onProgress);
-    maximum = Math.max(0, target.scrollHeight - target.clientHeight);
+    await waitForStableBottom(target, collected, onProgress, root, ensureCurrent);
+    maximum = scrollBounds(target).bottom;
     if (target.scrollTop < maximum - 2) {
       throw new TempChatCollectionError(
         `conversation collection stopped early (${collected.size} messages found)`,
@@ -370,10 +420,11 @@ export async function collectAllTempChatTurns(
       );
     }
   } finally {
-    target.scrollTop = Math.min(
-      originalTop,
-      Math.max(0, target.scrollHeight - target.clientHeight),
-    );
+    // A cached page or a reused native scroller may now belong to another chat.
+    if (isCurrent()) {
+      const bounds = scrollBounds(target);
+      target.scrollTop = Math.max(bounds.top, Math.min(originalTop, bounds.bottom));
+    }
   }
 
   return [...collected.values()]
@@ -395,7 +446,7 @@ async function leaveTemporaryMode(): Promise<boolean> {
   //    sidebar's "新聊天 / New chat" link (`a[data-testid="create-new
   //    -chat-button"]` with href="/"), which the ChatGPT app routes
   //    client-side, leaving our content script alive.
-  const toggle = document.querySelector<HTMLElement>(TEMP_TOGGLE_SELECTOR);
+  const toggle = findActivePageScope()?.querySelector<HTMLElement>(TEMP_TOGGLE_SELECTOR);
   if (toggle) {
     toggle.click();
     const start = Date.now();
@@ -420,7 +471,7 @@ async function leaveTemporaryMode(): Promise<boolean> {
   }
   const navStart = Date.now();
   while (Date.now() - navStart < TOGGLE_SETTLE_MS) {
-    if (!isInTemporaryChatMode() && document.querySelector<HTMLElement>(INPUT_SELECTOR)) {
+    if (destinationInput()) {
       return true;
     }
     await sleep(80);
@@ -600,14 +651,12 @@ interface PendingHandoff {
 }
 
 function writePendingHandoff(delivery: HandoffDelivery): void {
-  try {
-    sessionStorage.setItem(
-      PENDING_KEY,
-      JSON.stringify({ delivery, storedAt: Date.now() } satisfies PendingHandoff),
-    );
-  } catch {
-    /* sessionStorage may be unavailable — in-memory path is primary */
-  }
+  // A native link or toggle can reload the document, even when it normally routes
+  // client-side. A failed write must reach the visible error path before any click.
+  sessionStorage.setItem(
+    PENDING_KEY,
+    JSON.stringify({ delivery, storedAt: Date.now() } satisfies PendingHandoff),
+  );
 }
 
 function readPendingHandoff(): PendingHandoff | null {
@@ -705,13 +754,26 @@ function dispatchSyntheticPaste(
 
 function readComposerText(input: HTMLElement): string {
   if (input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement) return input.value;
-  return input.textContent || '';
+  return input.innerText || input.textContent || '';
 }
 
-async function insertComposerText(input: HTMLElement, text: string): Promise<boolean> {
+async function insertComposerText(input: HTMLElement, text: string, isCurrent: () => boolean): Promise<boolean> {
+  if (!isCurrent()) return false;
   if (readComposerText(input).includes(text)) return true;
+  // Native paste replaces the current selection. Append after any existing draft.
+  if (readComposerText(input)) {
+    input.focus();
+    if (input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement) {
+      input.setSelectionRange(input.value.length, input.value.length);
+    } else {
+      const selection = window.getSelection();
+      selection?.selectAllChildren(input);
+      selection?.collapseToEnd();
+    }
+  }
   if (dispatchSyntheticPaste(input, text, null)) {
     await sleep(50);
+    if (!isCurrent()) return false;
     if (readComposerText(input).includes(text)) return true;
   }
 
@@ -724,7 +786,7 @@ async function insertComposerText(input: HTMLElement, text: string): Promise<boo
   }
   input.dispatchEvent(new Event('input', { bubbles: true }));
   await sleep(0);
-  return readComposerText(input).includes(text);
+  return isCurrent() && readComposerText(input).includes(text);
 }
 
 function hasAttachmentPreview(input: HTMLElement, filename: string): boolean {
@@ -773,9 +835,11 @@ async function dispatchAttachmentAndVerify(input: HTMLElement, file: File): Prom
 export async function deliverHandoff(
   input: HTMLElement,
   delivery: HandoffDelivery,
+  isCurrent: () => boolean = () => true,
 ): Promise<boolean> {
+  if (!isCurrent()) return false;
   if (delivery.mode === 'inline') {
-    return insertComposerText(input, delivery.text);
+    return insertComposerText(input, delivery.text, isCurrent);
   }
   // Verify the file chip before adding the directive. On retry, an existing
   // matching chip counts as completed, so only the missing directive is added.
@@ -784,7 +848,7 @@ export async function deliverHandoff(
       type: 'text/plain',
     });
     if (!(await dispatchAttachmentAndVerify(input, file))) return false;
-    return insertComposerText(input, delivery.directive);
+    return insertComposerText(input, delivery.directive, isCurrent);
   } catch (err) {
     console.warn('[GPT-Voyager] temp-regret: attachment delivery failed', err);
     return false;
@@ -806,16 +870,17 @@ export async function resumePendingHandoff(): Promise<void> {
     clearPendingHandoff();
     return;
   }
-  if (isInTemporaryChatMode()) {
+  if (!isHandoffDestination()) {
     // We're still in temp mode for some reason — don't paste, the
     // user obviously wasn't taken to a fresh persistent chat.
     return;
   }
   const start = Date.now();
   while (Date.now() - start < 6_000) {
-    const input = document.querySelector<HTMLElement>(INPUT_SELECTOR);
+    if (!isHandoffDestination()) return;
+    const input = destinationInput();
     if (input) {
-      const delivered = await deliverHandoff(input, pending.delivery);
+      const delivered = await deliverHandoff(input, pending.delivery, () => destinationInput() === input);
       if (!delivered) return;
       clearPendingHandoff();
       // We don't have the original turn count or filename in the
@@ -847,12 +912,14 @@ export async function runTempChatRegret(): Promise<void> {
   }
   inFlight = true;
   try {
-    const initialTurnCount = document.querySelectorAll(TURN_SELECTOR).length;
+    const initialTurnCount = findActiveConversationRoot()?.querySelectorAll(TURN_SELECTOR).length ?? 0;
     if (initialTurnCount === 0) {
       showToast(t('tempChatRegretErrNoMessages'), 'error');
       return;
     }
 
+    const sourceRoot = findActiveConversationRoot();
+    const sourceUrl = location.href;
     const confirmed = await new Promise<boolean>((resolve) => {
       showConfirmModal({
         onConfirm: () => resolve(true),
@@ -860,7 +927,7 @@ export async function runTempChatRegret(): Promise<void> {
         turnCount: initialTurnCount,
       });
     });
-    if (!confirmed) return;
+    if (!confirmed || location.href !== sourceUrl || findActiveConversationRoot() !== sourceRoot) return;
 
     const overlay = showLoadingOverlay(t('tempChatRegretMsgLoading'));
     try {
@@ -892,7 +959,7 @@ export async function runTempChatRegret(): Promise<void> {
       const left = await leaveTemporaryMode();
       if (!left) {
         overlay.destroy();
-        clearPendingHandoff();
+        // Keep the existing TTL-based recovery if the native navigation finishes late.
         showToast(t('tempChatRegretErrCantLeaveTemp'), 'error');
         return;
       }
@@ -907,7 +974,11 @@ export async function runTempChatRegret(): Promise<void> {
           ? t('tempChatRegretMsgFillingAttachment')
           : t('tempChatRegretMsgFillingInline'),
       );
-      const input = document.querySelector<HTMLElement>(INPUT_SELECTOR);
+      if (!isHandoffDestination()) {
+        overlay.destroy();
+        return;
+      }
+      const input = destinationInput();
       if (!input) {
         overlay.destroy();
         const fallback =
@@ -918,7 +989,7 @@ export async function runTempChatRegret(): Promise<void> {
         showToast(t('tempChatRegretErrInputNotFound'), 'error');
         return;
       }
-      const ok = await deliverHandoff(input, delivery);
+      const ok = await deliverHandoff(input, delivery, () => destinationInput() === input);
       if (ok) clearPendingHandoff();
       // Clipboard safety net so the user can re-paste if anything
       // looks off when they review the input box before sending.

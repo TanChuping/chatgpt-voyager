@@ -196,6 +196,24 @@ describe('ChatGPT 2026-09 DOM compatibility shim', () => {
     expect(unrelated.querySelector('[data-testid]')).toBeNull();
   });
 
+  it('moves only the owned composer alias when the previously active page is retained', () => {
+    const first = document.createElement('section');
+    first.dataset.appShellActivePage = 'true';
+    first.appendChild(document.querySelector('main')!);
+    document.body.append(first);
+    const second = first.cloneNode(true) as HTMLElement;
+    second.dataset.appShellActivePage = 'false';
+    document.body.append(second);
+    syncChatGptDomCompat();
+    expect(first.querySelector('#prompt-textarea')).not.toBeNull();
+    first.dataset.appShellActivePage = 'false';
+    second.dataset.appShellActivePage = 'true';
+    syncChatGptDomCompat();
+    expect(first.querySelector('#prompt-textarea')).toBeNull();
+    expect(second.querySelector('#prompt-textarea')).not.toBeNull();
+    expect(second.querySelector('[data-testid="send-button"]')).not.toBeNull();
+  });
+
   it('marks the main composer, its editor and send / stop buttons', () => {
     syncChatGptDomCompat();
     const form = document.querySelector('form')!;

@@ -1,16 +1,19 @@
+import { findChatInput } from '../chatInput';
+
 const COLLAPSED_CLASS = 'gv-input-collapsed';
 const PLACEHOLDER_CLASS = 'gv-collapse-placeholder';
-const EDITOR_SELECTOR =
-  '#prompt-textarea, form[data-type="unified-composer"] [contenteditable="true"], [data-testid="composer"] [contenteditable="true"], form[data-type="unified-composer"] textarea, [data-testid="composer"] textarea, form[data-type="unified-composer"] rich-textarea, [data-testid="composer"] rich-textarea';
-
 function findCollapsedComposer(): { container: HTMLElement; editor: HTMLElement } | null {
   if (typeof document === 'undefined') return null;
-  const editor = document.querySelector<HTMLElement>(EDITOR_SELECTOR);
+  const editor = findChatInput({ requireVisible: false });
   const container = editor?.closest<HTMLElement>(`.${COLLAPSED_CLASS}`);
   return editor && container ? { container, editor } : null;
 }
 
 function moveCursorToEnd(element: HTMLElement): void {
+  if (element instanceof HTMLTextAreaElement) {
+    element.setSelectionRange(element.value.length, element.value.length);
+    return;
+  }
   const selection = window.getSelection();
   if (!selection) return;
   const range = document.createRange();
@@ -30,7 +33,7 @@ function expandCollapsedComposer(moveCursor: boolean): void {
     ?.setAttribute('aria-expanded', 'true');
 
   window.setTimeout(() => {
-    if (!match.editor.isConnected) return;
+    if (!match.editor.isConnected || match.editor !== findChatInput({ requireVisible: false })) return;
     match.editor.focus();
     if (moveCursor) moveCursorToEnd(match.editor);
   }, 0);

@@ -150,3 +150,20 @@ describe('ConversationCaptureService — paginated captures', () => {
     expect(svc.isComplete('conv-full')).toBe(true);
   });
 });
+
+it('does not re-commit an old latest page when an unrelated older-page response follows a newer full mapping', () => {
+  const svc = new ConversationCaptureService();
+  svc.ingest('conv-paged', page(3, 4, true), {kind: 'latest'});
+  const first = msg(1);
+  const sibling = msg(8);
+  svc.ingest('conv-paged', {
+    conversation_id: 'conv-paged', current_node: sibling.id,
+    mapping: {
+      [first.id]: {id: first.id, parent: null, children: [sibling.id], message: first},
+      [sibling.id]: {id: sibling.id, parent: first.id, children: [], message: sibling}
+    },
+  });
+  svc.ingest('conv-paged', page(1, 2, false), {kind: 'before', before: id(3)});
+  expect(svc.getLatest('conv-paged')?.messages.map(m => m.messageId)).toEqual([first.id, sibling.id]);
+  expect(svc.isComplete('conv-paged')).toBe(true);
+});

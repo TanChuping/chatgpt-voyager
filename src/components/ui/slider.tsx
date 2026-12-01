@@ -5,6 +5,7 @@ import { cn } from '../../lib/utils';
 export interface SliderProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange'> {
   onValueChange?: (value: number) => void;
   onValueCommit?: (value: number) => void;
+  commitChangesOnly?: boolean;
 }
 
 /** Share of the track left of the thumb, for the accent fill (presentation only). */
@@ -20,18 +21,22 @@ function fillPercent(value: unknown, min: unknown, max: unknown): string {
 }
 
 const Slider = React.forwardRef<HTMLInputElement, SliderProps>(
-  ({ className, style, onValueChange, onValueCommit, ...props }, ref) => {
+  ({ className, style, onValueChange, onValueCommit, commitChangesOnly = false, ...props }, ref) => {
+    const edited = React.useRef(false);
     const handleInput = (
       e: React.ChangeEvent<HTMLInputElement> | React.FormEvent<HTMLInputElement>,
     ) => {
       const value = Number((e.target as HTMLInputElement).value);
+      edited.current = true;
       onValueChange?.(value);
     };
 
     const handleCommit = (
-      e: React.MouseEvent<HTMLInputElement> | React.TouchEvent<HTMLInputElement>,
+      e: React.MouseEvent<HTMLInputElement> | React.TouchEvent<HTMLInputElement> | React.KeyboardEvent<HTMLInputElement>,
     ) => {
       const value = Number((e.target as HTMLInputElement).value);
+      if (commitChangesOnly && !edited.current) return;
+      edited.current = false;
       onValueCommit?.(value);
     };
 
@@ -50,6 +55,7 @@ const Slider = React.forwardRef<HTMLInputElement, SliderProps>(
         onChange={handleInput}
         onMouseUp={handleCommit}
         onTouchEnd={handleCommit}
+        onKeyUp={commitChangesOnly ? handleCommit : undefined}
         {...props}
       />
     );

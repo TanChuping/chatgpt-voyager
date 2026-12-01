@@ -2,6 +2,7 @@
  * Storage Migration Utility
  * Handles migration from localStorage to chrome.storage for cross-domain data sharing
  */
+import { StorageKeyMissingError } from '@/core/errors/AppError';
 import { logger } from '@/core/services/LoggerService';
 import type { IStorageService } from '@/core/services/StorageService';
 import type { StorageKey } from '@/core/types/common';
@@ -56,6 +57,11 @@ export async function migrateFromLocalStorage(
         if (existingResult.success) {
           migrationLogger.info(`Skipping key "${key}" - already exists in target storage`);
           result.skippedKeys.push(key);
+          continue;
+        }
+        if (!(existingResult.error instanceof StorageKeyMissingError)) {
+          result.errors.push({ key, error: existingResult.error.message });
+          result.success = false;
           continue;
         }
       }

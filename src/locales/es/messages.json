@@ -827,6 +827,9 @@
   "starredHistory": {
     "message": "Historial de favoritos"
   },
+  "starDeleteHostFailed": {
+    "message": "No se pudo quitar el favorito. Abre su conversación y vuelve a intentarlo. Los datos en formatos desconocidos se conservan."
+  },
   "viewStarredHistory": {
     "message": "Mensajes favoritos"
   },
@@ -1218,10 +1221,10 @@
     "message": "Interruptor de la barra de iconos"
   },
   "driveAutoAllow": {
-    "message": "Permitir Google Drive automáticamente"
+    "message": "Permitir automáticamente la herramienta Google Drive de ChatGPT"
   },
   "driveAutoAllowHint": {
-    "message": "Pulsar automáticamente «Permitir siempre» en las tarjetas de autorización de Google Drive de ChatGPT, incluidas las subidas de archivos. Desactivado por defecto. Funciona en pestañas en segundo plano mientras la página siga ejecutándose."
+    "message": "Solo pulsa automáticamente «Permitir siempre» en las tarjetas del conector Google Drive dentro del chat de ChatGPT (no es la copia en la nube de la extensión). Desactivado por defecto."
   },
   "quotaRing_enable": {
     "message": "Mostrar anillo de cuota"
@@ -1510,6 +1513,12 @@
   },
   "folderAsProject_setInstructions": {
     "message": "Establecer instrucciones"
+  },
+  "folderInstructionsChangedBeforeSave": {
+    "message": "Las instrucciones cambiaron durante la edición. Se conserva tu borrador. Pulsa «Guardar» de nuevo para reemplazar las instrucciones actuales."
+  },
+  "folderInstructionsRemovedBeforeSave": {
+    "message": "Se eliminó esta carpeta. Copia el borrador antes de cerrar el editor."
   },
   "folderAsProject_editInstructions": {
     "message": "Editar instrucciones"
@@ -2009,6 +2018,12 @@
   "folder_import_corrupted_data": {
     "message": "La copia de carpetas contiene datos no válidos."
   },
+  "folderReadonlyBackup": {
+    "message": "No se pudieron leer las carpetas guardadas. Puedes descargar una copia del último respaldo legible."
+  },
+  "folderConcurrentEdit": {
+    "message": "Otra pestaña modificó los mismos datos de carpeta. Tus cambios siguen en esta pestaña. Exporta las carpetas antes de recargar."
+  },
   "folder_import_save_failed": {
     "message": "No se pudieron guardar las carpetas importadas. Comprueba el almacenamiento de la extensión y vuelve a intentarlo."
   },
@@ -2125,6 +2140,9 @@
   },
   "textHighlightCancel": {
     "message": "Cancelar"
+  },
+  "textHighlightEditConflict": {
+    "message": "Este resaltado cambió en otro lugar. Copia el borrador, cierra el editor y vuelve a abrir el resaltado."
   },
   "textHighlightStorageError": {
     "message": "No se pudo guardar el resaltado."
@@ -2266,5 +2284,269 @@
   },
   "transferClose": {
     "message": "Cerrar"
+  },
+  "customWebsiteGrantAccess": {
+    "message": "Autorizar el acceso al sitio"
+  },
+  "customWebsiteAccessGranted": {
+    "message": "Se ha autorizado el acceso al sitio en este dispositivo."
+  },
+  "customWebsiteReserved": {
+    "message": "Los dominios de Google API y OAuth no se pueden añadir como sitios personalizados."
+  },
+  "cloudSyncSectionTitle": {
+    "message": "Copia de seguridad y sincronización"
+  },
+  "cloudSyncNavEntry": {
+    "message": "Copia en la nube en Google Drive"
+  },
+  "cloudSyncTitle": {
+    "message": "Copia en la nube en Google Drive"
+  },
+  "cloudSyncSubtitle": {
+    "message": "Instantáneas manuales solo de adición en tu Google Drive (permiso drive.file). Nunca sobrescribe archivos existentes ni se ejecuta en segundo plano."
+  },
+  "cloudSyncIncognitoBlocked": {
+    "message": "La copia en la nube está desactivada en ventanas de incógnito/privadas para evitar mezclar cuentas."
+  },
+  "cloudSyncBrowserUnsupported": {
+    "message": "La autenticación de Google Drive mediante chrome.identity solo está disponible en navegadores Chromium compatibles."
+  },
+  "cloudSyncOAuthUnconfiguredTitle": {
+    "message": "El ID de cliente OAuth de Google no está configurado en esta compilación"
+  },
+  "cloudSyncOAuthUnconfiguredBody": {
+    "message": "Configura GPT_VOYAGER_GOOGLE_OAUTH_CLIENT_ID en .env.local (vinculado al ID de extensión {extensionId}) y vuelve a compilar."
+  },
+  "cloudSyncUnpackedIdHint": {
+    "message": "El ID de extensión local ({extensionId}) difiere del ID de Chrome Web Store ({storeId}). Si OAuth indica un error de item_id en desarrollo local, define un Client ID de prueba para {extensionId} en .env.local."
+  },
+  "cloudSyncTargetTabLabel": {
+    "message": "Pestaña de ChatGPT conectada"
+  },
+  "cloudSyncAccountStatus": {
+    "message": "Cuenta de ChatGPT: {account} (ID {fingerprint} · {origin})"
+  },
+  "cloudSyncAccountVerifiedFallback": {
+    "message": "Sesión verificada"
+  },
+  "cloudSyncLoginRequired": {
+    "message": "Inicia sesión primero en ChatGPT en la pestaña conectada. La copia en la nube requiere una huella de cuenta de ChatGPT verificada."
+  },
+  "cloudSyncTabsBusy": {
+    "message": "Otra pestaña abierta de ChatGPT tiene cambios de carpetas sin guardar o requiere recargarse. Termina de editar o actualiza todas las pestañas de ChatGPT e inténtalo de nuevo."
+  },
+  "cloudSyncDriveSectionTitle": {
+    "message": "Conexión con Google Drive"
+  },
+  "cloudSyncPermissionGrantedContinue": {
+    "message": "El permiso de la extensión está concedido. Pulsa de nuevo el botón de conexión a Google Drive para iniciar sesión."
+  },
+  "cloudSyncConnectButton": {
+    "message": "Conectar Google Drive"
+  },
+  "cloudSyncConnectedAs": {
+    "message": "Conectado a Google Drive como {driveUser}"
+  },
+  "cloudSyncDisconnectSession": {
+    "message": "Detener sesión"
+  },
+  "cloudSyncClearTokenCache": {
+    "message": "Borrar el token actual de la caché"
+  },
+  "cloudSyncRevokeGrant": {
+    "message": "Revocar acceso de Google"
+  },
+  "cloudSyncRemovePermissions": {
+    "message": "Quitar permisos de la extensión"
+  },
+  "cloudSyncAuthDisconnectedNotice": {
+    "message": "Sesión de Google Drive detenida."
+  },
+  "cloudSyncTokenClearedNotice": {
+    "message": "Se borraron los tokens de autenticación en caché."
+  },
+  "cloudSyncRevokeUnconfirmed": {
+    "message": "No se pudo confirmar la revocación. Comprueba GPT-Voyager en las conexiones de terceros de tu cuenta de Google."
+  },
+  "cloudSyncRevokedCacheUnconfirmed": {
+    "message": "Google confirmó la revocación. Chrome no pudo confirmar la eliminación del token local."
+  },
+  "cloudSyncCacheUnconfirmed": {
+    "message": "Chrome no pudo confirmar la eliminación del token actual de la caché."
+  },
+  "cloudSyncRemovalUnconfirmed": {
+    "message": "Chrome no pudo confirmar la eliminación de todos los permisos de Drive. Comprueba el acceso a sitios de la extensión."
+  },
+  "cloudSyncGrantRevokedNotice": {
+    "message": "Se revocó la autorización OAuth de Google y se borró la caché local."
+  },
+  "cloudSyncPermissionsRemovedNotice": {
+    "message": "Se eliminaron los permisos opcionales de Google Drive."
+  },
+  "cloudSyncBindingTitle": {
+    "message": "Confirmar vinculación de cuentas antes de sincronizar"
+  },
+  "cloudSyncBindingBody": {
+    "message": "¿Vincular Google Drive ({driveUser}) con ChatGPT ({chatAccount} en {origin})? Datos locales actuales en este perfil: {summary}."
+  },
+  "cloudSyncBindingConfirm": {
+    "message": "Confirmar vinculación"
+  },
+  "cloudSyncBackupSectionTitle": {
+    "message": "Crear instantánea en la nube"
+  },
+  "cloudSyncBackupHelp": {
+    "message": "Sube una instantánea completa verificada con SHA-256 (carpetas, favoritos, texto fijado, resaltados, prompts y ajustes) como archivo nuevo en GPT-Voyager Backups."
+  },
+  "cloudSyncBackupButton": {
+    "message": "Hacer copia en Google Drive ahora"
+  },
+  "cloudSyncShrinkageWarningTitle": {
+    "message": "Los datos locales están vacíos o contienen menos elementos que la última instantánea"
+  },
+  "cloudSyncShrinkageWarningBody": {
+    "message": "La subida solo añadirá una nueva instantánea (las anteriores se conservan), pero confirma que esta reducción es intencionada: {details}"
+  },
+  "cloudSyncBackupConfirmShrinkage": {
+    "message": "Confirmar y subir nueva instantánea"
+  },
+  "cloudSyncBackupSuccess": {
+    "message": "Instantánea subida y verificada con SHA-256 (ID: {snapshotId})."
+  },
+  "cloudSyncUploadBusy": {
+    "message": "Hay una copia en curso para esta cuenta en otra ventana. Espera a que termine."
+  },
+  "cloudSyncBackupReconciled": {
+    "message": "Se recuperó y verificó la subida interrumpida anterior (ID: {snapshotId}) sin duplicar archivos. Los cambios posteriores aún requieren una copia nueva."
+  },
+  "cloudSyncSnapshotsSectionTitle": {
+    "message": "Instantáneas en la nube"
+  },
+  "cloudSyncRefreshSnapshots": {
+    "message": "Actualizar lista"
+  },
+  "cloudSyncSnapshotsEmpty": {
+    "message": "No se encontraron instantáneas en la nube para esta cuenta y dominio de ChatGPT."
+  },
+  "cloudSyncMultipleBranchesWarning": {
+    "message": "Se detectaron varias instantáneas recientes concurrentes ({count}) desde distintos dispositivos. Revisa fechas y recuentos y elige explícitamente el ID de instantánea."
+  },
+  "cloudSyncColSnapshotId": {
+    "message": "Instantánea"
+  },
+  "cloudSyncColTime": {
+    "message": "Exportado"
+  },
+  "cloudSyncColSummary": {
+    "message": "Contenido"
+  },
+  "cloudSyncColAction": {
+    "message": "Acción"
+  },
+  "cloudSyncBadgeHead": {
+    "message": "Última de rama"
+  },
+  "cloudSyncBadgeEmpty": {
+    "message": "Instantánea vacía"
+  },
+  "cloudSyncInspectButton": {
+    "message": "Previsualizar restauración"
+  },
+  "cloudSyncPreviewHeading": {
+    "message": "Vista previa de restauración: {source}"
+  },
+  "cloudSyncFavoriteConflictsWarning": {
+    "message": "Hay {count} turno(s) favorito(s) con texto distinto entre local y la instantánea. «Combinar» conserva la versión local; «Reemplazar» aplica la de la instantánea."
+  },
+  "cloudSyncReplaceDiffTitle": {
+    "message": "Impacto del reemplazo en las categorías elegidas: {removed} eliminado(s), {modified} modificado(s), {notesCleared} nota(s)/instrucción(es) borrada(s)."
+  },
+  "cloudSyncDiffRemoved": {
+    "message": "Eliminado"
+  },
+  "cloudSyncDiffModified": {
+    "message": "Modificado"
+  },
+  "cloudSyncDiffNoteCleared": {
+    "message": "Nota borrada"
+  },
+  "cloudSyncReplaceConfirmCheckbox": {
+    "message": "He revisado los elementos que se eliminarán, modificarán o borrarán y confirmo el reemplazo de las categorías locales seleccionadas."
+  },
+  "cloudSyncLegacySettingsPresence": {
+    "message": "Esta copia antigua puede actualizar las preferencias guardadas. Se conservarán los ajustes ausentes y la disposición local del panel de prompts."
+  },
+  "cloudSyncSettingsCheckbox": {
+    "message": "Restaurar también los ajustes de la extensión ({toSet} actualizado(s), {toRemove} restablecido(s))"
+  },
+  "cloudSyncSettingsCustomFontSkipped": {
+    "message": "En este dispositivo no hay ninguna fuente utilizable que coincida con la de la instantánea. Los ajustes de esa fuente quedan excluidos de la restauración."
+  },
+  "cloudSyncSettingsQuotaWarning": {
+    "message": "Los ajustes superan la cuota de chrome.storage.sync ({reason}) y no se pueden guardar."
+  },
+  "cloudSyncRestoreSuccess": {
+    "message": "Restauración de datos completada. {settingsNote}"
+  },
+  "cloudSyncSettingsStatusSkipped": {
+    "message": "Los ajustes de la extensión se mantuvieron sin cambios."
+  },
+  "cloudSyncSettingsStatusApplied": {
+    "message": "Se restauraron {written} ajuste(s) de la extensión."
+  },
+  "cloudSyncSettingsStatusNoop": {
+    "message": "Los ajustes de la extensión que se pueden restaurar no necesitan cambios."
+  },
+  "cloudSyncSettingsStatusFallback": {
+    "message": "Datos restaurados, pero falló chrome.storage.sync ({error}); solo se actualizaron los ajustes locales de respaldo."
+  },
+  "cloudSyncSettingsStatusFailed": {
+    "message": "Datos restaurados, pero no se pudieron restaurar los ajustes de la extensión ({error})."
+  },
+  "cloudSyncRecoverySectionTitle": {
+    "message": "Copias de seguridad locales previas a la restauración"
+  },
+  "cloudSyncRecoveryHelp": {
+    "message": "Antes de cada combinación o reemplazo en la nube, GPT-Voyager guarda aquí una copia local verificada para descargarla o previsualizar su restauración."
+  },
+  "cloudSyncRecoveryEmpty": {
+    "message": "Aún no hay copias de seguridad locales registradas para esta cuenta."
+  },
+  "cloudSyncRecoveryNeedsVerification": {
+    "message": "Atención: una restauración anterior se interrumpió o no pudo revertirse por completo (categorías: {sections}). Revisa tus datos locales o restaura desde esta copia fijada."
+  },
+  "cloudSyncRecoveryAckButton": {
+    "message": "Marcar como revisado"
+  },
+  "cloudSyncRecoveryPreviewButton": {
+    "message": "Previsualizar desde esta copia"
+  },
+  "cloudSyncRecoveryDownloadButton": {
+    "message": "Descargar JSON"
+  },
+  "cloudSyncErrPermissionDenied": {
+    "message": "No se concedió el permiso de acceso a Google Drive."
+  },
+  "cloudSyncErrAuthFailed": {
+    "message": "La autenticación con Google Drive falló o caducó. Vuelve a conectar e inténtalo de nuevo."
+  },
+  "cloudSyncErrDriveIdentity": {
+    "message": "La cuenta de Google Drive cambió o no se pudo verificar. Vuelve a conectar Google Drive."
+  },
+  "cloudSyncErrListIncomplete": {
+    "message": "Google Drive devolvió una lista de archivos incompleta. Se detuvo la operación para no omitir instantáneas recientes."
+  },
+  "cloudSyncErrUploadFailed": {
+    "message": "Falló la subida o la verificación SHA-256 del servidor. Las instantáneas existentes en la nube no se modificaron."
+  },
+  "cloudSyncErrDownloadFailed": {
+    "message": "Falló la descarga o la validación de integridad/esquema de la instantánea. Los datos locales no se modificaron."
+  },
+  "cloudSyncSummaryCompact": {
+    "message": "Carpetas {folders} ({refs} chats) · Favoritos {stars} · Fijados {pins} · Resaltados {highlights} · Prompts {prompts}"
+  },
+  "cloudSyncRecheckTab": {
+    "message": "Volver a comprobar"
   }
 }

@@ -61,6 +61,20 @@ export function isSameConversationRoute(left: string, right: string): boolean {
   return normalizeConversationUrl(left) === normalizeConversationUrl(right);
 }
 
+const OFFICIAL_CHAT_ORIGINS = new Set(['https://chatgpt.com', 'https://chat.openai.com']);
+
+/** Native IDs remain stable across ChatGPT's two official hostnames. */
+export function isSameStarConversation(left: string, right: string): boolean {
+  const a = parseUrl(left);
+  const b = parseUrl(right);
+  if (!a || !b) return false;
+  const sameOrigin = a.origin === b.origin;
+  if (!sameOrigin && !(OFFICIAL_CHAT_ORIGINS.has(a.origin) && OFFICIAL_CHAT_ORIGINS.has(b.origin))) return false;
+  const nativeId = extractConversationIdFromUrl(left);
+  return (sameOrigin && isSameConversationRoute(left, right)) ||
+    (nativeId !== null && nativeId === extractConversationIdFromUrl(right));
+}
+
 export function buildRouteConversationIdFromUrl(input: string): string {
   const parsed = parseUrl(input);
   if (!parsed) {

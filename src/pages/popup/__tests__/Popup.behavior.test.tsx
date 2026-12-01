@@ -25,6 +25,8 @@ const transport = vi.hoisted(() => ({
   }>,
   listeners: new Set<(changes: Record<string, unknown>, area: string) => void>(),
   permission: true,
+  hasHostAccess: true,
+  permissionCalls: [] as string[][],
 }));
 
 vi.mock('webextension-polyfill', () => {
@@ -83,7 +85,14 @@ vi.mock('webextension-polyfill', () => {
       },
       runtime: { getURL: (resource: string) => `https://extension.test/${resource}` },
       i18n: { getUILanguage: () => 'en' },
-      permissions: { request: async () => transport.permission, remove: async () => true },
+      permissions: {
+        contains: async () => transport.hasHostAccess,
+        request: async ({ origins }: { origins: string[] }) => {
+          transport.permissionCalls.push(origins);
+          return transport.permission;
+        },
+        remove: async () => true,
+      },
     },
   };
 });
@@ -168,6 +177,8 @@ beforeEach(async () => {
   transport.writes = [];
   transport.held.clear();
   transport.permission = true;
+  transport.hasHostAccess = true;
+  transport.permissionCalls = [];
   vi.spyOn(window, 'alert').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.stubGlobal(
@@ -198,6 +209,121 @@ afterEach(async () => {
 });
 
 describe('real Popup events -> real setting queue -> synthetic storage transport', () => {
+  it.each([
+    ['chatWidth', StorageKeys.CHAT_WIDTH, StorageKeys.CHAT_WIDTH_ENABLED],
+    ['editInputWidth', StorageKeys.EDIT_INPUT_WIDTH, StorageKeys.EDIT_INPUT_WIDTH_ENABLED],
+  ] as const)('uses the original storage unit when editing %s in the Popup', async (label, key, flag) => {
+    transport.sync[key] = 961;
+    await mount();
+    const row = Array.from(container.querySelectorAll('label')).find(el => el.textContent === message('en', label))!.closest('.gv-row')!;
+    const switchInput = row.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+    const slider = row.querySelector<HTMLInputElement>('input[type=range]')!;
+    expect(switchInput.checked).toBe(true);
+    expect(slider.value).toBe('80');
+    await act(async () => { slider.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); });
+    expect(transport.sync[key]).toBe(961);
+    expect(transport.writes).toHaveLength(0);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '90');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      slider.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    expect(transport.sync[key]).toBe(1080);
+    expect(transport.sync).not.toHaveProperty(flag);
+    await act(async () => { switchInput.click(); });
+    expect(transport.sync[flag]).toBe(false);
+    expect(transport.sync[key]).toBe(1080);
+    await unmount();
+    await mount();
+    const refreshed = Array.from(container.querySelectorAll('label')).find(el => el.textContent === message('en', label))!.closest('.gv-row')!;
+    expect(refreshed.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(false);
+    expect(refreshed.querySelector<HTMLInputElement>('input[type=range]')!.value).toBe('90');
+  });
+
+  it.each([
+    ['chatFontSize', StorageKeys.CHAT_FONT_SIZE, StorageKeys.CHAT_FONT_SIZE_ENABLED, StorageKeys.CODE_FONT_SIZE],
+    ['codeFontSize', StorageKeys.CODE_FONT_SIZE, StorageKeys.CODE_FONT_SIZE_ENABLED, StorageKeys.CHAT_FONT_SIZE],
+  ] as const)('preserves fractional %s until that slider is explicitly changed', async (label, key, flag, sibling) => {
+    transport.sync[key] = 112.5;
+    transport.sync[flag] = true;
+    transport.sync[sibling] = 111.5;
+    await mount();
+    const row = Array.from(container.querySelectorAll('label')).find(el => el.textContent === message('en', label))!.closest('.gv-row')!;
+    const slider = row.querySelector<HTMLInputElement>('input[type=range]')!;
+    expect(slider.value).toBe('113');
+    await act(async () => { slider.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); });
+    expect(transport.writes).toHaveLength(0);
+    expect(transport.sync[key]).toBe(112.5);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '114');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      slider.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(transport.sync[key]).toBe(114);
+    expect(transport.sync[sibling]).toBe(111.5);
+    expect(transport.writes.map(write => write.values)).toEqual([{ [key]: 114 }]);
+    await act(async () => {
+      transport.sync[key] = 116.5;
+      for (const listener of transport.listeners) listener({ [key]: { newValue: 116.5 } }, 'sync');
+    });
+    expect(slider.value).toBe('117');
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      set.call(slider, '118');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      set.call(slider, '117');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      slider.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    expect(transport.sync[key]).toBe(116.5);
+    expect(transport.writes).toHaveLength(1);
+  });
+
+  it('updates the visible width on external sync and keeps percentage units on keyboard edits', async () => {
+    const key = StorageKeys.CHAT_WIDTH;
+    const flag = StorageKeys.CHAT_WIDTH_ENABLED;
+    await mount();
+    const row = Array.from(container.querySelectorAll('label')).find(el => el.textContent === message('en', 'chatWidth'))!.closest('.gv-row')!;
+    const toggle = row.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+    const slider = row.querySelector<HTMLInputElement>('input[type=range]')!;
+    expect(toggle.checked).toBe(false);
+    expect(transport.sync).not.toHaveProperty(key);
+    expect(transport.sync).not.toHaveProperty(flag);
+    await act(async () => {
+      transport.sync[key] = 80.4;
+      for (const listener of transport.listeners) listener({ [key]: { newValue: 80.4 } }, 'sync');
+    });
+    expect(toggle.checked).toBe(true);
+    expect(slider.value).toBe('80');
+    expect(transport.writes).toHaveLength(0);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '91');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      slider.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(transport.sync[key]).toBe(91);
+    expect(transport.sync).not.toHaveProperty(flag);
+  });
+
+  it('leaves a future width untouched when its schema is unknown at slider commit', async () => {
+    const key = StorageKeys.CHAT_WIDTH;
+    transport.sync[key] = 80;
+    transport.sync[StorageKeys.CHAT_WIDTH_ENABLED] = true;
+    await mount();
+    const row = Array.from(container.querySelectorAll('label')).find(el => el.textContent === message('en', 'chatWidth'))!.closest('.gv-row')!;
+    const slider = row.querySelector<HTMLInputElement>('input[type=range]')!;
+    const future = { units:'future', native:42 };
+    transport.sync[key] = future;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '92');
+      slider.dispatchEvent(new Event('input', { bubbles:true }));
+      slider.dispatchEvent(new MouseEvent('mouseup', { bubbles:true }));
+    });
+    expect(transport.sync[key]).toEqual(future);
+    expect(transport.writes).toHaveLength(0);
+    expect(window.alert).toHaveBeenCalledWith(message('en', 'settingsSaveFailed'));
+  });
+
   it('rolls the first rejected Drive toggle back without changing any persisted value', async () => {
     await mount();
     const before = structuredClone({ sync: transport.sync, local: transport.local });
@@ -402,6 +528,8 @@ describe('Popup missed-string follow-up with actual seven dictionaries', () => {
     await fillWebsite('new.example');
     expect(container.textContent).toContain(message('de', 'permissionDenied'));
     transport.permission = true;
+  transport.hasHostAccess = true;
+  transport.permissionCalls = [];
     await fillWebsite('new.example');
     expect(container.textContent).toContain(message('de', 'websiteAdded'));
     expect(transport.sync[StorageKeys.PROMPT_CUSTOM_WEBSITES]).toEqual([
@@ -409,4 +537,16 @@ describe('Popup missed-string follow-up with actual seven dictionaries', () => {
       'new.example',
     ]);
   });
+});
+
+it('regrants an already synced custom site on this device without editing the shared list', async () => {
+  transport.hasHostAccess = false;
+  await mount();
+  // The existing add form is also a regrant action on a synced list.
+  // This reaches the old implementation's "already added" early return.
+  await fillWebsite('existing.example');
+  expect(transport.permissionCalls).toEqual([['https://*.existing.example/*', 'http://*.existing.example/*']]);
+  expect(transport.writes).toHaveLength(0);
+  expect(transport.sync[StorageKeys.PROMPT_CUSTOM_WEBSITES]).toEqual(['existing.example']);
+  expect(container.textContent).toContain(message('en', 'customWebsiteAccessGranted'));
 });

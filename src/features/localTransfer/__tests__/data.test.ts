@@ -1,15 +1,10 @@
-import { JSDOM } from 'jsdom';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-
-import { StorageKeys } from '@/core/types/common';
-
-import {
-  LOCAL_BACKUP_FORMAT,
-  type LocalSections,
-  applyLocalImport,
-  exportLocalBackup,
-  previewLocalImport,
-} from '../data';
+import { JSDOM } from "jsdom";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { StorageKeys } from "@/core/types/common";
+import { LOCAL_BACKUP_FORMAT, type LocalSections, applyLocalImport, exportLocalBackup, previewLocalImport } from "../data";
+import { analyzeLocalTransferDiff } from "../diff";
+import { mergeLocalSections } from "../merge";
+import { type LocalSections } from "../model";
 
 const extension = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn(), remove: vi.fn() }));
 const sendMessage = vi.hoisted(() => vi.fn());
@@ -340,4 +335,104 @@ describe('manual local transfer', () => {
     expect(extensionData[promptsKey]).toBeUndefined();
     expect(localStorage.getItem(highlightKey)).toBe(old);
   });
+});
+
+it('counts all different favorite bodies and still gates metadata-only replacements', () => {
+  const local: LocalSections = {
+    favorites: {
+      shared: {
+        messages: {
+          chat: Array.from({ length: 31 }, (_, index) => ({
+            conversationId: 'chat',
+            turnId: 'turn-' + index,
+            content: 'local',
+            conversationUrl: '/c/chat',
+            starredAt: 1,
+          })),
+        },
+      },
+      legacy: {},
+    },
+    folders: { folders: [], folderContents: {} },
+    textPins: {},
+    highlights: {},
+    prompts: [],
+  };
+  const favorites = structuredClone(local.favorites);
+  favorites.shared.messages.chat.forEach((star, index) => {
+    star.starredAt = 2;
+    if (index < 30) star.content = 'remote';
+  });
+  const result = analyzeLocalTransferDiff(local, { favorites });
+  expect(result.bySection.favorites?.modifiedCount).toBe(31);
+  expect(result.favoriteContentConflictCount).toBe(30);
+  const merged = mergeLocalSections(local, { favorites });
+  expect(merged.merged.favorites).toEqual(local.favorites);
+  expect(merged.sections.favorites?.conflicts).toBe(31);
+});
+
+it('flags each user-visible folder change that a box-for-box replacement will write', () => {
+  const local: LocalSections = {
+    folders: {
+      folders: [{ id: 'f', name: 'F', parentId: null, isExpanded: true, sortIndex: 1, createdAt: 1, updatedAt: 1 }],
+      folderContents: {
+        f: [{ conversationId: 'c', title: 'C', url: '/c/c', addedAt: 1, starred: true, customTitle: true, sortIndex: 2 }],
+      },
+    },
+    favorites: { shared: { messages: {} }, legacy: {} },
+    textPins: {},
+    highlights: {},
+    prompts: [],
+  };
+  for (const change of ['folder-order', 'star', 'title-lock', 'reference-order']) {
+    const incoming = structuredClone(local.folders);
+    const ref = incoming.folderContents.f[0];
+    if (change === 'folder-order') incoming.folders[0].sortIndex = 0;
+    if (change === 'star') delete ref.starred;
+    if (change === 'title-lock') delete ref.customTitle;
+    if (change === 'reference-order') ref.sortIndex = 0;
+    const diff = analyzeLocalTransferDiff(local, { folders: incoming });
+    expect(diff.totalModified, change).toBe(1);
+    expect(diff.bySection.folders?.samples, change).toHaveLength(1);
+  }
+});
+
+it('deduplicates a single starred message stored in both shared and legacy across preview and replace diff', async () => {
+  const dualStarSections: LocalSections = {
+    folders: { folders: [], folderContents: {} },
+    favorites: {
+      shared: {
+        messages: {
+          'gpt:conv:chat': [
+            {
+              conversationId: 'gpt:conv:chat',
+              turnId: 'turn-1',
+              content: 'Starred message',
+              conversationUrl: 'https://chatgpt.com/c/chat',
+              starredAt: 1,
+            },
+          ],
+        },
+      },
+      legacy: { 'gpt:conv:chat': ['turn-1'] },
+    },
+    textPins: {},
+    highlights: {},
+    prompts: [],
+  };
+
+  const mergedSame = mergeLocalSections(dualStarSections, { favorites: dualStarSections.favorites });
+  expect(mergedSame.sections.favorites).toEqual({
+    local: 1,
+    incoming: 1,
+    duplicates: 1,
+    conflicts: 0,
+    added: 0,
+  });
+  expect(mergedSame.merged.favorites).toEqual(dualStarSections.favorites);
+
+  const wipeDiff = analyzeLocalTransferDiff(dualStarSections, {
+    favorites: { shared: { messages: {} }, legacy: {} },
+  });
+  expect(wipeDiff.bySection.favorites?.removedCount).toBe(1);
 });

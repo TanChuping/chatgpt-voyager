@@ -1,11 +1,13 @@
+import { layoutWidthEnabled } from '@/core/utils/layoutWidth';
 import { StorageKeys } from '@/core/types/common';
 
 import type { BusinessDemandSignal } from './demand';
 import type { BootstrapSettings, LazyFeatureDefinition } from './runtime';
 
-export const CORE_FEATURE_IDS = ['timeline', 'folder', 'gentle-dark', 'prompt'] as const;
+export const CORE_FEATURE_IDS = ['timeline', 'folder', 'prompt'] as const;
 
 export const BOOTSTRAP_SETTING_KEYS = [
+  StorageKeys.GENTLE_DARK_ENABLED,
   StorageKeys.CHAT_WIDTH,
   StorageKeys.CHAT_WIDTH_ENABLED,
   StorageKeys.CHAT_FONT_SIZE_ENABLED,
@@ -69,28 +71,6 @@ function isDefaultTrue(settings: BootstrapSettings, key: string): boolean {
   return settings[key] !== false;
 }
 
-function normalizeLegacyPercent(value: unknown, fallback: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
-  const percent = value > 100 ? (value / 1200) * 100 : value;
-  return Math.min(100, Math.max(30, Math.round(percent)));
-}
-
-function isEnabledWithLegacyPercent(
-  settings: BootstrapSettings,
-  enabledKey: string,
-  valueKey: string,
-  defaultPercent: number,
-): boolean {
-  const enabled = settings[enabledKey];
-  if (enabled !== undefined) return enabled === true;
-  const stored = settings[valueKey];
-  return (
-    typeof stored === 'number' &&
-    Number.isFinite(stored) &&
-    normalizeLegacyPercent(stored, defaultPercent) !== defaultPercent
-  );
-}
-
 function isExplicitNonDefaultFolderSpacing(settings: BootstrapSettings): boolean {
   const stored = settings[StorageKeys.GV_FOLDER_SPACING];
   if (typeof stored !== 'number' || !Number.isFinite(stored)) return false;
@@ -108,6 +88,12 @@ export function createLazyFeatureDefinitions(
   dependencies: LazyFeatureDependencies,
 ): LazyFeatureDefinition[] {
   return [
+    {
+      id: 'gentle-dark',
+      initial: 'immediate',
+      isEnabled: (settings) => isTrue(settings, StorageKeys.GENTLE_DARK_ENABLED),
+      load: async () => ({ start: (await import('../gentleDarkMode/index')).startGentleDarkMode }),
+    },
     {
       id: 'text-highlights',
       initial: 'immediate',
@@ -130,12 +116,7 @@ export function createLazyFeatureDefinitions(
       id: 'chat-width',
       initial: 'immediate',
       isEnabled: (settings) =>
-        isEnabledWithLegacyPercent(
-          settings,
-          StorageKeys.CHAT_WIDTH_ENABLED,
-          StorageKeys.CHAT_WIDTH,
-          70,
-        ),
+        layoutWidthEnabled(settings[StorageKeys.CHAT_WIDTH], settings[StorageKeys.CHAT_WIDTH_ENABLED], 70),
       load: async () => {
         const module = await import('../chatWidth/index');
         return {
@@ -213,12 +194,7 @@ export function createLazyFeatureDefinitions(
       id: 'edit-input-width',
       initial: 'immediate',
       isEnabled: (settings) =>
-        isEnabledWithLegacyPercent(
-          settings,
-          StorageKeys.EDIT_INPUT_WIDTH_ENABLED,
-          StorageKeys.EDIT_INPUT_WIDTH,
-          60,
-        ),
+        layoutWidthEnabled(settings[StorageKeys.EDIT_INPUT_WIDTH], settings[StorageKeys.EDIT_INPUT_WIDTH_ENABLED], 60),
       load: async () => {
         const module = await import('../editInputWidth/index');
         return {

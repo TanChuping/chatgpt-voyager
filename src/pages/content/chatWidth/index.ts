@@ -17,6 +17,7 @@
  * older ChatGPT markup are gone — `[data-message-author-role]` now also marks
  * the new message blocks (domCompat), where those caps squeezed the column.
  */
+import { watchLayoutWidth } from '../shared/watchLayoutWidth';
 import { addPageExitListener } from '@/core/utils/pageLifecycle';
 
 import {
@@ -27,22 +28,6 @@ import {
 
 const STYLE_ID = 'gpt-voyager-chat-width';
 const DEFAULT_PERCENT = 70;
-const MIN_PERCENT = 30;
-const MAX_PERCENT = 100;
-const LEGACY_BASELINE_PX = 1200;
-
-const clampPercent = (value: number, min: number, max: number) =>
-  Math.min(max, Math.max(min, Math.round(value)));
-
-const normalizePercent = (value: number, fallback: number) => {
-  if (!Number.isFinite(value)) return fallback;
-  if (value > MAX_PERCENT) {
-    const approx = (value / LEGACY_BASELINE_PX) * 100;
-    return clampPercent(approx, MIN_PERCENT, MAX_PERCENT);
-  }
-  return clampPercent(value, MIN_PERCENT, MAX_PERCENT);
-};
-
 let threadGutterPx: number | null = null;
 
 function buildStyle(percent: number): string {
@@ -66,9 +51,8 @@ function buildStyle(percent: number): string {
 }
 
 function applyWidth(widthPercent: number) {
-  const normalizedPercent = normalizePercent(widthPercent, DEFAULT_PERCENT);
   threadGutterPx = measureThreadGutter() ?? threadGutterPx;
-  const css = buildStyle(normalizedPercent);
+  const css = buildStyle(widthPercent);
 
   let style = document.getElementById(STYLE_ID) as HTMLStyleElement | null;
   if (!style) {
@@ -93,9 +77,7 @@ let started = false;
 let lifecycleGeneration = 0;
 let currentWidthPercent = DEFAULT_PERCENT;
 let enabled = false;
-let storageChangeHandler:
-  | ((changes: Record<string, chrome.storage.StorageChange>, area: string) => void)
-  | null = null;
+let stopWatchingWidth: (() => void) | null = null;
 let widthObserver: MutationObserver | null = null;
 let debounceTimer: number | null = null;
 let removePageExitListener: (() => void) | null = null;
@@ -115,12 +97,8 @@ export function stopChatWidthAdjuster(): void {
   }
   widthObserver?.disconnect();
   widthObserver = null;
-  if (storageChangeHandler) {
-    try {
-      chrome.storage?.onChanged?.removeListener(storageChangeHandler);
-    } catch {}
-    storageChangeHandler = null;
-  }
+  stopWatchingWidth?.();
+  stopWatchingWidth = null;
   if (removePageExitListener) {
     removePageExitListener();
     removePageExitListener = null;
@@ -135,83 +113,12 @@ export function startChatWidthAdjuster(): () => void {
   currentWidthPercent = DEFAULT_PERCENT;
   enabled = false;
 
-  // Load initial state 鈥?request keys without defaults so we can distinguish
-  // "key never existed" (upgrade) from "explicitly set to false"
-  chrome.storage?.sync?.get(['gptChatWidth', ENABLED_KEY], (res) => {
-    if (!isActiveGeneration(generation)) return;
-    const storedWidth = res?.gptChatWidth;
-    const numericStoredWidth = typeof storedWidth === 'number' ? storedWidth : DEFAULT_PERCENT;
-    const normalized = normalizePercent(numericStoredWidth, DEFAULT_PERCENT);
-    currentWidthPercent = normalized;
-
-    const enabledRaw = res?.[ENABLED_KEY];
-    if (enabledRaw === undefined) {
-      // Upgrade path: enabled key was never set.
-      // Auto-enable if user had previously customized the width.
-      enabled =
-        typeof storedWidth === 'number' &&
-        normalizePercent(storedWidth, DEFAULT_PERCENT) !== DEFAULT_PERCENT;
-      if (enabled) {
-        try {
-          chrome.storage?.sync?.set({ [ENABLED_KEY]: true });
-        } catch {}
-      }
-    } else {
-      enabled = enabledRaw === true;
-    }
-
-    if (enabled) {
-      applyWidth(currentWidthPercent);
-    }
-
-    if (typeof storedWidth === 'number' && storedWidth !== normalized) {
-      try {
-        chrome.storage?.sync?.set({ gptChatWidth: normalized });
-      } catch (e) {
-        console.warn('[GPT-Voyager] Failed to migrate chat width to %:', e);
-      }
-    }
+  stopWatchingWidth = watchLayoutWidth('gptChatWidth', ENABLED_KEY, DEFAULT_PERCENT, (percent, active) => {
+    currentWidthPercent = percent;
+    enabled = active;
+    if (enabled) applyWidth(percent);
+    else removeStyles();
   });
-
-  // Listen for changes from storage
-  storageChangeHandler = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-    if (!isActiveGeneration(generation)) return;
-    if (area !== 'sync') return;
-
-    if (changes[ENABLED_KEY]) {
-      enabled = changes[ENABLED_KEY].newValue === true;
-      if (enabled) {
-        applyWidth(currentWidthPercent);
-      } else {
-        removeStyles();
-      }
-    }
-
-    if (changes.gptChatWidth) {
-      const newWidth = changes.gptChatWidth.newValue;
-      if (typeof newWidth === 'number') {
-        const normalized = normalizePercent(newWidth, DEFAULT_PERCENT);
-        currentWidthPercent = normalized;
-        if (enabled) {
-          applyWidth(currentWidthPercent);
-        }
-
-        if (normalized !== newWidth) {
-          try {
-            chrome.storage?.sync?.set({ gptChatWidth: normalized });
-          } catch (e) {
-            console.warn('[GPT-Voyager] Failed to migrate chat width to % on change:', e);
-          }
-        }
-      }
-    }
-  };
-
-  try {
-    chrome.storage?.onChanged?.addListener(storageChangeHandler);
-  } catch {
-    storageChangeHandler = null;
-  }
 
   // CSS covers new content by itself; the only thing to learn from the DOM is
   // the thread scroller's gutter, once a thread is open. Stop watching then.
@@ -230,7 +137,7 @@ export function startChatWidthAdjuster(): () => void {
       }
     }, 300);
   });
-  widthObserver.observe(document.body, { childList: true, subtree: true });
+  widthObserver.observe(document.body, { childList: true, subtree: true, attributeFilter: ['data-app-shell-active-page'] });
 
   removePageExitListener = addPageExitListener(stopChatWidthAdjuster);
   return stopChatWidthAdjuster;

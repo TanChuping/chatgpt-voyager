@@ -132,7 +132,7 @@ describe('TimestampService', () => {
     expect(timestampService.getTimestamp(secondConversationId, testId)).toBe(2000);
   });
 
-  it('should ignore legacy flat timestamp storage', async () => {
+  it('retains the flat legacy key and keeps new, attributable timestamps scoped', async () => {
     const testId = 'legacy-turn-id' as TurnId;
 
     await storageService.set(StorageKeys.GV_MESSAGE_TIMESTAMPS, {
@@ -144,7 +144,58 @@ describe('TimestampService', () => {
     expect(timestampService.getTimestamp(conversationId, testId)).toBeNull();
 
     const stored = await storageService.get(StorageKeys.GV_MESSAGE_TIMESTAMPS);
-    expect(stored.success).toBe(false);
+    expect(stored).toEqual({
+      success: true,
+      data: { [testId]: 1672531200000 },
+    });
+    const newId = 'new-turn' as TurnId;
+    await timestampService.recordTimestamp(conversationId, newId, 1200);
+    expect(await storageService.get(StorageKeys.GV_MESSAGE_TIMESTAMPS)).toEqual(stored);
+    const reopened = new TimestampService(storageService);
+    await reopened.initialize();
+    expect(reopened.getTimestamp(conversationId, newId)).toBe(1200);
+    expect(reopened.getTimestamp(secondConversationId, newId)).toBeNull();
+  });
+
+  it('preserves independent edits from two already initialized instances', async () => {
+    const other = new TimestampService(storageService);
+    await Promise.all([timestampService.initialize(), other.initialize()]);
+    await timestampService.recordTimestamp(conversationId, 'a' as TurnId, 1000);
+    await other.recordTimestamp(secondConversationId, 'b' as TurnId, 2000);
+    const reloaded = new TimestampService(storageService);
+    await reloaded.initialize();
+    expect(reloaded.getTimestamp(conversationId, 'a' as TurnId)).toBe(1000);
+    expect(reloaded.getTimestamp(secondConversationId, 'b' as TurnId)).toBe(2000);
+  });
+
+  it('records an edit that arrives while a prior storage write is pending', async () => {
+    await timestampService.initialize();
+    const original = storageService.set.bind(storageService);
+    let release!: () => void;
+    let entered!: () => void;
+    const began = new Promise<void>((r) => {
+      entered = r;
+    });
+    const hold = new Promise<void>((r) => {
+      release = r;
+    });
+    let first = true;
+    storageService.set = async (key, value) => {
+      if (first) {
+        first = false;
+        entered();
+        await hold;
+      }
+      return original(key, value);
+    };
+    const one = timestampService.recordTimestamp(conversationId, 'one' as TurnId, 10);
+    await began;
+    const two = timestampService.recordTimestamp(conversationId, 'two' as TurnId, 20);
+    release();
+    await Promise.all([one, two]);
+    const next = new TimestampService(storageService);
+    await next.initialize();
+    expect(next.getTimestamp(conversationId, 'two' as TurnId)).toBe(20);
   });
 
   it('should clear timestamps for a single conversation', async () => {

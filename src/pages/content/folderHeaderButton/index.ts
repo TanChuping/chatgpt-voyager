@@ -362,6 +362,7 @@ function nodeTouchesHeader(
 }
 
 function mutationsMayAffectHeader(records: MutationRecord[]): boolean {
+  if (records.some(record => record.attributeName === 'data-app-shell-active-page')) return true;
   const trackedButtonInvalid =
     (injectedFolderButton && !injectedFolderButton.isConnected) ||
     (injectedTitle && !injectedTitle.isConnected) ||
@@ -452,7 +453,7 @@ export function startFolderHeaderButton(manager: FolderManager): () => void {
   });
   observer.observe(document.body, {
     attributes: true,
-    attributeFilter: ['aria-hidden', 'class', 'hidden', 'inert', 'style'],
+    attributeFilter: ['aria-hidden', 'class', 'hidden', 'inert', 'style', 'data-app-shell-active-page'],
     childList: true,
     subtree: true,
   });

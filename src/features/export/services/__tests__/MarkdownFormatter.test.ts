@@ -1,134 +1,28 @@
-/**
- * MarkdownFormatter unit tests
- */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 
 import { installEnglishLocale } from '@/tests/localeFixture';
-
-import type { ChatTurn, ConversationMetadata } from '../../types/export';
 import { MarkdownFormatter } from '../MarkdownFormatter';
 
 beforeEach(installEnglishLocale);
 
-describe('MarkdownFormatter', () => {
-  const mockMetadata: ConversationMetadata = {
-    url: 'https://gemini.google.com/app/test-conversation',
-    exportedAt: '2025-01-15T10:30:00.000Z',
-    count: 2,
-    title: 'Test Conversation',
-  };
+it('exports ordered, labelled turns with their source, star, content and footer', () => {
+  const url = 'https://chatgpt.com/c/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  const markdown = MarkdownFormatter.format([
+    { user: 'Question *one*', assistant: 'Answer with `code`', starred: false },
+    { user: 'Unanswered', assistant: '', starred: true },
+  ], { title: 'Test Conversation', url, exportedAt: '2025-01-15T10:30:00Z', count: 2 });
 
-  const mockTurns: ChatTurn[] = [
-    {
-      user: 'Hello, how are you?',
-      assistant: 'I am doing well, thanks!',
-      starred: false,
-    },
-    {
-      user: 'Can you help me with TypeScript?',
-      assistant: 'Of course! TypeScript is a superset of JavaScript...',
-      starred: true,
-    },
-  ];
+  expect(markdown).toContain('# Test Conversation');
+  expect(markdown).toContain('**Date**:');
+  expect(markdown).toContain('**Turns**: 2');
+  expect(markdown).toContain(`[ChatGPT](${url})`);
+  expect(markdown.match(/^## Turn .*$/gm)).toEqual(['## Turn 1', '## Turn 2 ⭐']);
+  expect(markdown).toContain('### 👤 User\n\nQuestion *one*\n\n### 🤖 Assistant\n\nAnswer with `code`');
+  expect(markdown).toContain('### 👤 User\n\nUnanswered\n\n### 🤖 Assistant\n\n_No content_');
+  expect(markdown).toContain('Voyager');
+  expect(markdown).toContain('Generated on');
+});
 
-  describe('format', () => {
-    it('should generate valid Markdown', () => {
-      const markdown = MarkdownFormatter.format(mockTurns, mockMetadata);
-
-      expect(markdown).toBeTruthy();
-      expect(markdown).toContain('# Test Conversation');
-      expect(markdown).toContain('---');
-    });
-
-    it('should include metadata', () => {
-      const markdown = MarkdownFormatter.format(mockTurns, mockMetadata);
-
-      expect(markdown).toContain('**Date**:');
-      expect(markdown).toContain('**Turns**: 2');
-      expect(markdown).toContain('[ChatGPT]');
-    });
-
-    it('should format turns correctly', () => {
-      const markdown = MarkdownFormatter.format(mockTurns, mockMetadata);
-
-      expect(markdown).toContain('## Turn 1');
-      expect(markdown).toContain('## Turn 2 [starred]');
-      expect(markdown).toContain('### User');
-      expect(markdown).toContain('### Assistant');
-    });
-
-    it('should include user content', () => {
-      const markdown = MarkdownFormatter.format(mockTurns, mockMetadata);
-
-      expect(markdown).toContain('Hello, how are you?');
-      expect(markdown).toContain('Can you help me with TypeScript?');
-    });
-
-    it('should include assistant content', () => {
-      const markdown = MarkdownFormatter.format(mockTurns, mockMetadata);
-
-      expect(markdown).toContain('I am doing well, thanks!');
-      expect(markdown).toContain('Of course! TypeScript is a superset of JavaScript...');
-    });
-
-    it('should mark starred turns', () => {
-      const markdown = MarkdownFormatter.format(mockTurns, mockMetadata);
-
-      const lines = markdown.split('\n');
-      expect(markdown).toContain('## Turn 2 [starred]');
-
-      expect(turn2Line).toContain('[starred]');
-    });
-
-    it('should include footer', () => {
-      const markdown = MarkdownFormatter.format(mockTurns, mockMetadata);
-
-      expect(markdown).toContain('Voyager');
-      expect(markdown).toContain('Generated on');
-    });
-
-    it('should handle empty assistant response', () => {
-      const turnsWithEmpty: ChatTurn[] = [
-        {
-          user: 'Test question',
-          assistant: '',
-          starred: false,
-        },
-      ];
-
-      const markdown = MarkdownFormatter.format(turnsWithEmpty, mockMetadata);
-
-      expect(markdown).toContain('Test question');
-      expect(markdown).toContain('### Assistant');
-    });
-
-    it('should handle special characters', () => {
-      const turnsWithSpecial: ChatTurn[] = [
-        {
-          user: 'Test with *asterisks* and _underscores_',
-          assistant: 'Response with `code` and [links]',
-          starred: false,
-        },
-      ];
-
-      const markdown = MarkdownFormatter.format(turnsWithSpecial, mockMetadata);
-
-      // Should escape special characters in title but not in content
-      expect(markdown).toBeTruthy();
-    });
-  });
-
-  describe('generateFilename', () => {
-    it('should generate filename with timestamp', () => {
-      const filename = MarkdownFormatter.generateFilename();
-
-      expect(filename).toMatch(/^gemini-chat-\d{8}-\d{6}\.md$/);
-    });
-
-    it('should have .md extension', () => {
-      const filename = MarkdownFormatter.generateFilename();
-
-      expect(filename.endsWith('.md')).toBe(true);
-    });
-  });
+it('names Markdown downloads with the GPT prefix, date and time', () => {
+  expect(MarkdownFormatter.generateFilename()).toMatch(/^gpt-chat-\d{8}-\d{6}\.md$/);
 });

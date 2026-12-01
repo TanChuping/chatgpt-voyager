@@ -1,12 +1,17 @@
+import { findNativeAssistantActions } from '../shared/nativeAssistantActions';
 import browser from 'webextension-polyfill';
 
 import { sanitizeFolderConversationUrl } from '@/features/folder/utils/conversationUrlSecurity';
 
-const ASSISTANT_SELECTOR = '[data-message-author-role="assistant"]';
-const USER_SELECTOR = '[data-message-author-role="user"]';
+import { findChatInput } from '../chatInput';
+import { findActivePageScope } from '../shared/activePage';
+
+const ASSISTANT_SELECTOR = '[data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"]';
+const USER_SELECTOR = '[data-message-author-role="user"], [data-chatgpt-search-unit-key$=":user"]';
+const READY_THREAD = '[data-gv-thread-status="ready"][data-gv-thread-conversation]';
+const MESSAGE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const COPY_ACTION_SELECTOR = 'button[data-testid="copy-turn-action-button"]';
 const TURN_SELECTOR = '[data-testid^="conversation-turn-"], article';
-const COMPOSER_SELECTOR = '#prompt-textarea, textarea, [contenteditable="true"][role="textbox"]';
 const SEND_BUTTON_SELECTOR = 'button[data-testid="send-button"]';
 const STOP_SELECTORS = [
   'button[data-testid="stop-button"]',
@@ -32,6 +37,7 @@ interface GenerationSnapshot {
   conversationUrl: string;
   notified: boolean;
   startedAt: number;
+  homeSubmit?: { source: HTMLElement; priorUserId: string | null; userId: string | null };
   userPrompt: string;
 }
 
@@ -71,7 +77,7 @@ function isVisible(element: Element): boolean {
 
 function isGenerating(): boolean {
   return STOP_SELECTORS.some((selector) =>
-    Array.from(document.querySelectorAll(selector)).some(isVisible),
+    Array.from(findActivePageScope()?.querySelectorAll(selector) ?? []).some(isVisible),
   );
 }
 
@@ -108,13 +114,40 @@ function getConversationTitle(title = document.title): string {
   return trimText(title.replace(/^🟢\s*/, '').replace(/\s*[|·-]\s*ChatGPT\s*$/i, ''), 80);
 }
 
+function getOnlyUserMessage(scope: ParentNode, verifyMirror = false): { id: string; prompt: string } | null {
+  const messages = scope.querySelectorAll<HTMLElement>(USER_SELECTOR);
+  if (messages.length !== 1) return null;
+  const message = messages[0];
+  const nativeIds = message.getAttribute('data-chatgpt-search-message-ids')?.trim().split(/\s+/);
+  const shimId = message.getAttribute('data-message-id');
+  const id = nativeIds?.[0] ?? shimId;
+  if (!id || !MESSAGE_UUID.test(id) || (shimId && shimId !== id)) return null;
+
+  if (verifyMirror) {
+    // The host can replace a row before the next MAIN mirror publication.
+    // Require one matching user UUID in the native turn and its owner's
+    // published anchor layer on both sides of the home-to-server transition.
+    if (!(scope instanceof HTMLElement) || message.closest(READY_THREAD) !== scope ||
+        message.closest('[data-turn-key]')?.getAttribute('data-turn-key') !== id) return null;
+    const layers = scope.querySelectorAll<HTMLElement>('[data-gv-thread-anchor-layer]');
+    if (layers.length !== 1) return null;
+    const layer = layers[0];
+    const anchor = layer.firstElementChild;
+    if (layer.closest(READY_THREAD) !== scope ||
+        layer.getAttribute('data-gv-thread-conversation') !== scope.getAttribute('data-gv-thread-conversation') ||
+        layer.childElementCount !== 1 || anchor?.getAttribute('data-gv-thread-anchor') !== id) return null;
+  }
+  const body = message.querySelector<HTMLElement>('[data-user-message-bubble], [data-message-content]') ?? message;
+  return { id, prompt: trimText(body.innerText || body.textContent || '', 180) };
+}
+
 function getLatestUserPrompt(): string {
-  const userMessages = document.querySelectorAll<HTMLElement>(USER_SELECTOR);
+  const userMessages = findActivePageScope()?.querySelectorAll<HTMLElement>(USER_SELECTOR) ?? [];
   return trimText(userMessages[userMessages.length - 1]?.innerText || '', 180);
 }
 
 function getComposerPrompt(): string {
-  const composer = document.querySelector<HTMLElement>(COMPOSER_SELECTOR);
+  const composer = findChatInput({ requireVisible: false });
   if (!composer) return '';
   const value = composer instanceof HTMLTextAreaElement ? composer.value : composer.innerText;
   return trimText(value || '', 180);
@@ -133,22 +166,26 @@ function createSnapshot(pageUrl = location.href, pageTitle = document.title): Ge
 }
 
 function capturePendingSubmit(): void {
-  pendingSubmitSnapshot = createSnapshot();
+  const snapshot = createSnapshot();
+  const scope = findActivePageScope();
+  if (scope instanceof HTMLElement && !sanitizeFolderConversationUrl(snapshot.conversationUrl, location.origin)) {
+    snapshot.homeSubmit = { source: scope, priorUserId: getOnlyUserMessage(scope)?.id ?? null, userId: null };
+  }
+  pendingSubmitSnapshot = snapshot;
   armDomObserver(true);
 }
 
 function getSnapshotForRequest(pageUrl?: string, pageTitle?: string): GenerationSnapshot {
-  const now = Date.now();
-  let snapshot = activeGenerationSnapshot;
-  if (!snapshot || snapshot.notified) {
-    snapshot =
-      pendingSubmitSnapshot && now - pendingSubmitSnapshot.startedAt <= PENDING_SUBMIT_MAX_AGE_MS
-        ? pendingSubmitSnapshot
-        : createSnapshot(pageUrl, pageTitle);
-  }
-  pendingSubmitSnapshot = null;
+  const originalUrl = normalizeChatGptPageUrl(pageUrl || location.href);
+  const pending = pendingSubmitSnapshot;
+  const freshSubmit = pending && Date.now() - pending.startedAt <= PENDING_SUBMIT_MAX_AGE_MS &&
+    (!originalUrl || pending.conversationUrl === originalUrl);
+  const active = activeGenerationSnapshot;
+  const sameRequestPage = active && !active.notified &&
+    (!originalUrl || active.conversationUrl === originalUrl);
+  const snapshot = freshSubmit ? pending : sameRequestPage ? active : createSnapshot(pageUrl, pageTitle);
+  if (freshSubmit) pendingSubmitSnapshot = null;
 
-  const originalUrl = pageUrl ? normalizeChatGptPageUrl(pageUrl) : null;
   if (originalUrl) snapshot.conversationUrl = originalUrl;
   if (!snapshot.conversationTitle && pageTitle) {
     snapshot.conversationTitle = getConversationTitle(pageTitle);
@@ -159,18 +196,40 @@ function getSnapshotForRequest(pageUrl?: string, pageTitle?: string): Generation
 }
 
 function maybeAdoptCreatedConversation(snapshot: GenerationSnapshot): void {
-  if (sanitizeFolderConversationUrl(snapshot.conversationUrl, location.origin)) return;
-  const createdConversation = sanitizeFolderConversationUrl(location.href, location.origin);
-  if (!createdConversation) return;
-  snapshot.conversationUrl = createdConversation.url;
+  const evidence = snapshot.homeSubmit;
+  if (!evidence || sanitizeFolderConversationUrl(snapshot.conversationUrl, location.origin)) return;
+  const scope = findActivePageScope();
+  if (!scope) return;
+  const created = sanitizeFolderConversationUrl(location.href, location.origin);
+  const owner = scope instanceof HTMLElement && scope.matches(READY_THREAD)
+    ? scope : scope.querySelector<HTMLElement>(READY_THREAD);
+  if (!owner) return;
+  const conversationId = owner.getAttribute('data-gv-thread-conversation');
+  if (!created) {
+    // A cached server thread may become active before its URL arrives. Only a
+    // ready local thread in the shell that received the submission can supply
+    // the initial message identity.
+    if (evidence.userId || scope !== evidence.source || !conversationId?.startsWith('local-chatgpt:') ||
+        snapshot.conversationUrl !== normalizeChatGptPageUrl(location.href)) return;
+    const message = getOnlyUserMessage(owner, true);
+    if (message && message.id !== evidence.priorUserId && message.prompt && message.prompt === snapshot.userPrompt) {
+      evidence.userId = message.id;
+    }
+    return;
+  }
+  if (!evidence.userId) return;
+
+  // The URL can already be B while the retained active message still belongs
+  // to A. The ready thread mirror verifies the owner of the actual message.
+  if (conversationId !== created.conversationId || getOnlyUserMessage(owner, true)?.id !== evidence.userId) return;
+  snapshot.conversationUrl = created.url;
   snapshot.conversationTitle = getConversationTitle() || snapshot.conversationTitle;
-  snapshot.userPrompt ||= getLatestUserPrompt();
 }
 
 function isSnapshotOnCurrentConversation(snapshot: GenerationSnapshot): boolean {
   const expected = sanitizeFolderConversationUrl(snapshot.conversationUrl, location.origin);
   const current = sanitizeFolderConversationUrl(location.href, location.origin);
-  if (!expected) return true;
+  if (!expected) return snapshot.conversationUrl === normalizeChatGptPageUrl(location.href);
   return !!current && expected.url === current.url;
 }
 
@@ -264,13 +323,16 @@ function readCompletionCandidate(): CompletionCandidate | null {
   const snapshot = activeGenerationSnapshot;
   if (snapshot && !isSnapshotOnCurrentConversation(snapshot)) return null;
 
-  const assistantMessages = document.querySelectorAll<HTMLElement>(ASSISTANT_SELECTOR);
+  const assistantMessages = findActivePageScope()?.querySelectorAll<HTMLElement>(ASSISTANT_SELECTOR) ?? [];
   const latestAssistant = assistantMessages[assistantMessages.length - 1];
-  const responseText = latestAssistant?.innerText.trim() || '';
-  if (!latestAssistant || !responseText) return null;
-
+  if (!latestAssistant) return null;
+  const nativeTurn = latestAssistant.closest<HTMLElement>('[data-turn-key]');
+  const actions = nativeTurn && findNativeAssistantActions(nativeTurn).find(({ message }) => latestAssistant.contains(message));
   const turn = latestAssistant.closest<HTMLElement>(TURN_SELECTOR);
-  if (!turn?.querySelector(COPY_ACTION_SELECTOR)) return null;
+  if (!actions && !turn?.querySelector(COPY_ACTION_SELECTOR)) return null;
+  const body = actions?.message || latestAssistant;
+  const responseText = (body.innerText || body.textContent || '').trim();
+  if (!responseText) return null;
 
   const candidateSnapshot = snapshot || createSnapshot();
   const responseFingerprint = hashText(responseText);
@@ -301,7 +363,15 @@ function confirmStableCompletion(): void {
 function scan(): void {
   scanTimer = null;
   if (!enabled || !domObserver) return;
-  if (activeGenerationSnapshot) maybeAdoptCreatedConversation(activeGenerationSnapshot);
+  if (activeGenerationSnapshot) {
+    maybeAdoptCreatedConversation(activeGenerationSnapshot);
+    if (!isSnapshotOnCurrentConversation(activeGenerationSnapshot)) {
+      resetCandidate();
+      return;
+    }
+  } else if (pendingSubmitSnapshot) {
+    maybeAdoptCreatedConversation(pendingSubmitSnapshot);
+  }
 
   if (isGenerating()) {
     clearDomObserverWaitTimer();
@@ -339,6 +409,7 @@ function scheduleScan(): void {
 
 function handleSubmitSignal(event: Event): void {
   const target = event.target instanceof Element ? event.target : null;
+  if (!target || !findActivePageScope()?.contains(target)) return;
   if (event.type === 'click') {
     if (target?.closest(SEND_BUTTON_SELECTOR)) capturePendingSubmit();
     return;
@@ -346,12 +417,13 @@ function handleSubmitSignal(event: Event): void {
 
   if (event.type === 'submit') {
     const form = target instanceof HTMLFormElement ? target : target?.closest('form');
-    if (form?.querySelector(COMPOSER_SELECTOR)) capturePendingSubmit();
+    const input = findChatInput({ requireVisible: false });
+    if (input && form?.contains(input)) capturePendingSubmit();
     return;
   }
 
   if (!(event instanceof KeyboardEvent) || event.key !== 'Enter' || event.shiftKey) return;
-  if (event.isComposing || !target?.closest(COMPOSER_SELECTOR)) return;
+  if (event.isComposing || !findChatInput({ requireVisible: false })?.contains(target)) return;
   capturePendingSubmit();
 }
 

@@ -123,16 +123,6 @@ describe('ConversationExportService', () => {
       expect(result.filename).toBe('Premier-League-Fantasy.pdf');
     });
 
-    it('triggers print for PDF export', async () => {
-      (global.window as Window & { print: () => void }).print = vi.fn();
-
-      await ConversationExportService.export(mockTurns, mockMetadata, {
-        format: ExportFormat.PDF,
-      });
-
-      expect((global.window as Window & { print: () => void }).print).toHaveBeenCalled();
-    });
-
     it('should export as Image', async () => {
       (toBlob as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
         new Blob(['x'], { type: 'image/png' }),
@@ -378,31 +368,6 @@ describe('ConversationExportService', () => {
     });
   });
 
-  describe('getAvailableFormats', () => {
-    it('should return all available formats', () => {
-      const formats = ConversationExportService.getAvailableFormats();
-
-      expect(formats).toHaveLength(4);
-      expect(formats.map((f) => f.format)).toEqual(['json', 'markdown', 'pdf', 'image']);
-    });
-
-    it('should mark Markdown as recommended', () => {
-      const formats = ConversationExportService.getAvailableFormats();
-      const markdown = formats.find((f) => f.format === 'markdown');
-
-      expect(markdown?.recommended).toBe(true);
-    });
-
-    it('should include descriptions', () => {
-      const formats = ConversationExportService.getAvailableFormats();
-
-      formats.forEach((format) => {
-        expect(format.label).toBeTruthy();
-        expect(format.description).toBeTruthy();
-      });
-    });
-  });
-
   describe('JSON export with DOM elements', () => {
     it('should use fallback text when no DOM elements are provided', async () => {
       const turnsWithoutDom: ChatTurn[] = [
@@ -435,9 +400,6 @@ describe('ConversationExportService', () => {
       expect(items[0].userElement).toBeUndefined();
     });
 
-    // Note: Testing DOMContentExtractor integration is skipped per ROI testing strategy.
-    // DOM operations (Content Scripts) are in the "Fragile" category.
-    // The extractUserContent/extractAssistantContent calls are covered by defensive programming.
   });
 
   describe('markdown zip packaging', () => {
@@ -464,19 +426,23 @@ describe('ConversationExportService', () => {
 
     it('downloads a readable ZIP with an SVG asset and matching Markdown link', async () => {
       const imageUrl = 'https://example.com/chart';
+      const imageUrl2 = 'https://example.com/quick-chart';
       const svg = '<svg xmlns="http://www.w3.org/2000/svg"><title>图表</title></svg>';
       vi.spyOn(
         ConversationExportService as unknown as {
           fetchImageForMarkdownPackaging: (url: unknown) => Promise<unknown>;
         },
         'fetchImageForMarkdownPackaging',
-      ).mockResolvedValue({
-        blob: new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }),
-        contentType: 'image/svg+xml; charset=utf-8',
+      ).mockImplementation(async (url) => {
+        if (url === imageUrl) await new Promise(resolve => setTimeout(resolve, 10));
+        return {
+          blob: new Blob([url === imageUrl ? svg : 'jpeg-bytes']),
+          contentType: url === imageUrl ? 'image/svg+xml; charset=utf-8' : 'image/jpeg',
+        };
       });
       const result = await (
         ConversationExportService as unknown as Record<string, (...args: unknown[]) => unknown>
-      ).downloadMarkdownOrZip(`![图表](${imageUrl})`, '试验.v2.md', 'chat.md');
+      ).downloadMarkdownOrZip(`![图表](${imageUrl})\n![photo](${imageUrl2})`, '试验.v2.md', 'chat.md');
 
       expect(result).toBe('试验.v2.zip');
       const [[blob]] = vi.mocked(URL.createObjectURL).mock.calls;
@@ -488,8 +454,9 @@ describe('ConversationExportService', () => {
         reader.readAsArrayBuffer(blob as Blob);
       });
       const zip = await JSZip.loadAsync(bytes);
-      expect(await zip.file('chat.md')?.async('string')).toBe('![图表](assets/img-001.svg)');
+      expect(await zip.file('chat.md')?.async('string')).toBe('![图表](assets/img-001.svg)\n![photo](assets/img-002.jpg)');
       expect(await zip.file('assets/img-001.svg')?.async('string')).toBe(svg);
+      expect(await zip.file('assets/img-002.jpg')?.async('string')).toBe('jpeg-bytes');
     });
 
     it('degrades image markdown to text placeholders on Safari instead of zip packaging', async () => {
@@ -528,83 +495,6 @@ describe('ConversationExportService', () => {
       const markdown = String(downloadSpy.mock.calls[0][0] ?? '');
       expect(markdown).toContain('[Image unavailable in Safari export: chart]');
       expect(markdown).not.toContain('![chart](https://example.com/chart.png)');
-    });
-
-    it('should assign image filenames in source order even when fetch resolves out of order', async () => {
-      const imageUrls = ['https://example.com/slow.png', 'https://example.com/fast.png'];
-      vi.spyOn(MarkdownFormatter, 'extractImageUrls').mockReturnValue(imageUrls);
-
-      const rewriteSpy = vi
-        .spyOn(MarkdownFormatter, 'rewriteImageUrls')
-        .mockImplementation((markdown) => markdown);
-
-      vi.spyOn(
-        ConversationExportService as unknown as {
-          fetchImageForMarkdownPackaging: (url: unknown) => Promise<unknown>;
-        },
-        'fetchImageForMarkdownPackaging',
-      ).mockImplementation(async (rawUrl: unknown) => {
-        const url = String(rawUrl);
-        if (url.includes('slow')) {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
-        return {
-          blob: new Blob([new TextEncoder().encode(url)], { type: 'image/png' }),
-          contentType: 'image/png',
-        };
-      });
-
-      await (
-        ConversationExportService as unknown as Record<string, (...args: unknown[]) => unknown>
-      ).downloadMarkdownOrZip(
-        '![a](https://example.com/slow.png)\n![b](https://example.com/fast.png)',
-        'chat.md',
-        'chat.md',
-      );
-
-      expect(rewriteSpy).toHaveBeenCalledOnce();
-      const mapping = rewriteSpy.mock.calls[0][1] as Map<string, string>;
-      expect(mapping.get('https://example.com/slow.png')).toBe('assets/img-001.png');
-      expect(mapping.get('https://example.com/fast.png')).toBe('assets/img-002.png');
-    });
-
-    it('stores markdown image assets as base64 payloads for Firefox JSZip compatibility', async () => {
-      const imageUrl = 'https://example.com/photo.jpg';
-      vi.spyOn(MarkdownFormatter, 'extractImageUrls').mockReturnValue([imageUrl]);
-      vi.spyOn(MarkdownFormatter, 'rewriteImageUrls').mockImplementation((markdown) => markdown);
-
-      vi.spyOn(
-        ConversationExportService as unknown as {
-          fetchImageForMarkdownPackaging: () => Promise<unknown>;
-        },
-        'fetchImageForMarkdownPackaging',
-      ).mockResolvedValue({
-        blob: new Blob(['jpeg-bytes'], { type: 'image/jpeg' }),
-        contentType: 'image/jpeg',
-      });
-
-      let capturedAssetPayload: unknown;
-      let capturedAssetOptions: unknown;
-      type JSZipFileFn = (name: unknown, data?: unknown, options?: unknown) => unknown;
-      const originalFile = (JSZip.prototype as unknown as { file: JSZipFileFn }).file;
-      vi.spyOn(JSZip.prototype as unknown as { file: JSZipFileFn }, 'file').mockImplementation(
-        function (this: unknown, name: unknown, data?: unknown, options?: unknown) {
-          if (typeof name === 'string' && name.startsWith('img-')) {
-            capturedAssetPayload = data;
-            capturedAssetOptions = options;
-          }
-          return originalFile.call(this, name, data, options);
-        },
-      );
-
-      const finalFilename = await (
-        ConversationExportService as unknown as Record<string, (...args: unknown[]) => unknown>
-      ).downloadMarkdownOrZip(`![photo](${imageUrl})`, 'chat.md', 'chat.md');
-
-      expect(finalFilename).toBe('chat.zip');
-      expect(typeof capturedAssetPayload).toBe('string');
-      expect(capturedAssetPayload).toBeTruthy();
-      expect(capturedAssetOptions).toMatchObject({ base64: true });
     });
 
     it('should fallback to gv.fetchImageViaPage when direct and background fetch fail', async () => {

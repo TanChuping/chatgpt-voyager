@@ -1,3 +1,5 @@
+import { findChatInput } from '../chatInput';
+import { findActivePageScope } from '../shared/activePage';
 import browser from 'webextension-polyfill';
 
 import { StorageKeys } from '@/core/types/common';
@@ -207,56 +209,36 @@ function getInputContainer(): HTMLElement | null {
   // Safety check for test environments and edge cases
   if (typeof document === 'undefined') return null;
 
-  const textarea =
-    document.querySelector('#prompt-textarea') ||
-    document.querySelector(
-      'form[data-type="unified-composer"] [contenteditable="true"], ' +
-        '[data-testid="composer"] [contenteditable="true"], ' +
-        'form[data-type="unified-composer"] textarea, ' +
-        '[data-testid="composer"] textarea, ' +
-        'form[data-type="unified-composer"] rich-textarea, ' +
-        '[data-testid="composer"] rich-textarea',
-    );
+  const scope = findActivePageScope();
+  const textarea = findChatInput({ requireVisible: false }) ??
+    scope?.querySelector('form[data-type="unified-composer"] rich-textarea, [data-testid="composer"] rich-textarea');
   if (!textarea) return null;
 
-  let current = textarea.parentElement;
-  let bestCandidate: HTMLElement | null = null;
-
-  // Traverse up to 8 levels
-  for (let i = 0; i < 8; i++) {
-    if (!current) break;
-
-    // Check computed style for background color to find the visual "island"
-    const style = window.getComputedStyle(current);
-    const hasBackground =
-      style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.backgroundColor !== 'transparent';
-    const isFlex = style.display.includes('flex');
-
-    // Check for specific ChatGPT/Material classes or roles
-    // We prioritize the container that has a background color
-    if (hasBackground) {
-      bestCandidate = current as HTMLElement;
-      // If we found a substantial container (flex + background), it's a strong candidate.
-      if (isFlex) {
-        // Continue one more level just in case there's a wrapper, but update bestCandidate
-      }
+  // The host may paint the transcript, body or a common layout wrapper in
+  // dark mode. Those surfaces must never receive composer-collapse CSS.
+  const composer = textarea.closest<HTMLElement>(
+    'form[data-type="unified-composer"], [data-testid="composer"], [data-chatgpt-composer], [data-app-shell-active-page="true"] form',
+  );
+  if (composer) {
+    // Older ChatGPT shells paint a dedicated wrapper around the composer.
+    const wrapper = composer.parentElement;
+    if (wrapper && [...wrapper.children].every(child => child === composer || child.classList.contains(PLACEHOLDER_CLASS)) &&
+        !wrapper.matches('body, html, main, .content-wrapper')) {
+      const color = window.getComputedStyle(wrapper).backgroundColor;
+      if (color && color !== 'transparent' && color !== 'rgba(0, 0, 0, 0)') return wrapper;
     }
-
-    // Stop if we hit the limit or dangerous nodes
-    if (
-      current.tagName === 'MAIN' ||
-      current.tagName === 'BODY' ||
-      current.classList.contains('content-wrapper')
-    ) {
-      break;
-    }
-
-    current = current.parentElement;
+    return composer;
   }
-
-  // If we found a candidate with a background, use it.
-  // Otherwise fallback to heuristic parents.
-  return bestCandidate || textarea.parentElement?.parentElement || textarea.parentElement;
+  const parent = textarea.parentElement;
+  if (!parent || parent.matches('html, body, main, .content-wrapper')) return null;
+  let current: HTMLElement | null = parent;
+  for (let depth = 0; current && depth < 8; depth++, current = current.parentElement) {
+    if (current.matches('html, body, main, .content-wrapper') ||
+        current.querySelector('main, article, [data-testid^="conversation-turn-"]')) break;
+    const background = window.getComputedStyle(current).backgroundColor;
+    if (background && background !== 'transparent' && background !== 'rgba(0, 0, 0, 0)') return current;
+  }
+  return parent.querySelector('article, main, [data-testid^="conversation-turn-"]') ? null : parent;
 }
 
 export function expandInputCollapseIfNeeded(): void {
@@ -735,7 +717,7 @@ function initInputCollapse(allowCollapseNotEmpty: boolean = false) {
     }, OBSERVER_DEBOUNCE_MS);
   });
 
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['data-app-shell-active-page'] });
 
   // Add keyboard shortcuts for collapse/expand
   document.addEventListener(

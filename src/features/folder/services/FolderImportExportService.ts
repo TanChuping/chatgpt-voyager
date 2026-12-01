@@ -38,10 +38,7 @@ export class FolderImportExportService {
       format: EXPORT_FORMAT,
       exportedAt: new Date().toISOString(),
       version: EXTENSION_VERSION, // Automatically synced from manifest.json
-      data: {
-        folders: data.folders,
-        folderContents: data.folderContents,
-      },
+      data: { ...data },
     };
   }
 
@@ -118,7 +115,7 @@ export class FolderImportExportService {
     }
 
     // Validate folderContents object
-    if (!data.folderContents || typeof data.folderContents !== 'object') {
+    if (!data.folderContents || typeof data.folderContents !== 'object' || Array.isArray(data.folderContents)) {
       return {
         success: false,
         error: {
@@ -166,6 +163,20 @@ export class FolderImportExportService {
       }
     }
 
+    for (const entries of Object.values(data.folderContents)) {
+      if (!Array.isArray(entries) || entries.some(entry =>
+        !entry || typeof entry !== 'object' || typeof entry.conversationId !== 'string' || !entry.conversationId
+      )) {
+        return {
+          success: false,
+          error: {
+            type: ValidationErrorType.CORRUPTED_DATA,
+            message: 'Invalid folder conversation list or missing conversation ID',
+          },
+        };
+      }
+    }
+
     return {
       success: true,
       data: payload as FolderExportPayload,
@@ -187,6 +198,7 @@ export class FolderImportExportService {
     // Merge folders (skip duplicates)
     for (const folder of imported.folders) {
       if (!existingFolderIds.has(folder.id)) {
+        existingFolderIds.add(folder.id);
         newFolders.push(folder);
       } else {
         duplicatesFoldersSkipped++;
@@ -194,7 +206,9 @@ export class FolderImportExportService {
     }
 
     // Merge folder contents
-    const mergedContents: Record<string, ConversationReference[]> = { ...existing.folderContents };
+    const mergedContents: Record<string, ConversationReference[]> = Object.fromEntries(
+      Object.entries(existing.folderContents).map(([id, entries]) => [id, [...entries]]),
+    );
     let conversationsImported = 0;
     let duplicatesConversationsSkipped = 0;
 
@@ -207,6 +221,7 @@ export class FolderImportExportService {
 
       for (const conv of conversations) {
         if (!existingConvIds.has(conv.conversationId)) {
+          existingConvIds.add(conv.conversationId);
           mergedContents[folderId].push(conv);
           conversationsImported++;
         } else {
@@ -216,6 +231,8 @@ export class FolderImportExportService {
     }
 
     const merged: FolderData = {
+      ...imported,
+      ...existing,
       folders: [...existing.folders, ...newFolders],
       folderContents: mergedContents,
     };
@@ -265,13 +282,21 @@ export class FolderImportExportService {
         }
       }
 
-      // Create backup if requested
-      let backupData: FolderData | null = null;
+      let backupCreated = false;
       if (createBackup) {
-        backupData = {
-          folders: [...currentData.folders],
-          folderContents: { ...currentData.folderContents },
-        };
+        try {
+          sessionStorage.setItem(SESSION_BACKUP_KEY, JSON.stringify(currentData));
+          sessionStorage.setItem(SESSION_BACKUP_TIMESTAMP_KEY, new Date().toISOString());
+          backupCreated = true;
+        } catch (error) {
+          if (strategy === 'overwrite') {
+            return {
+              success: false,
+              error: new AppError(ErrorCode.STORAGE_WRITE_FAILED, 'Could not save pre-import folder backup'),
+            };
+          }
+          console.warn('Failed to store backup in sessionStorage', error);
+        }
       }
 
       let resultData: FolderData;
@@ -280,6 +305,7 @@ export class FolderImportExportService {
       if (strategy === 'overwrite') {
         // Overwrite: completely replace with imported data
         resultData = {
+          ...importData,
           folders: [...importData.folders],
           folderContents: { ...importData.folderContents },
         };
@@ -292,7 +318,7 @@ export class FolderImportExportService {
         stats = {
           foldersImported: importData.folders.length,
           conversationsImported: totalConversations,
-          backupCreated: createBackup,
+          backupCreated,
         };
       } else {
         // Merge: combine with existing data
@@ -300,19 +326,8 @@ export class FolderImportExportService {
         resultData = mergeResult.merged;
         stats = {
           ...mergeResult.stats,
-          backupCreated: createBackup,
+          backupCreated,
         };
-      }
-
-      // Store backup in sessionStorage if created
-      if (backupData) {
-        try {
-          sessionStorage.setItem(SESSION_BACKUP_KEY, JSON.stringify(backupData));
-          sessionStorage.setItem(SESSION_BACKUP_TIMESTAMP_KEY, new Date().toISOString());
-        } catch (error) {
-          // Backup storage failed, but continue with import
-          console.warn('Failed to store backup in sessionStorage', error);
-        }
       }
 
       return {

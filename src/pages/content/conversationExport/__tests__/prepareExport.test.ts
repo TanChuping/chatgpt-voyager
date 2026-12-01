@@ -200,3 +200,56 @@ describe('whole export preparation', () => {
     expect(hydrateMock).toHaveBeenCalledTimes(1);
   });
 });
+
+it('keeps canonical assistant Markdown, code spacing, LaTeX and attachment metadata during live reconciliation', async () => {
+  __resetConversationCaptureServiceForTests();
+  const capture = getConversationCaptureService();
+  const whole = api(2);
+  const final = whole.mapping[whole.current_node].message!;
+  const source = 'See [manual](/help).\n\n```js\nline1\n\n\nline4\n```\n\n\\(x^2\\)';
+  final.content.parts = [source];
+  final.metadata = {attachments: [{name: 'notes.txt', mimeType: 'text/plain'}]};
+  capture.ingest(CONV_ID, whole);
+  mount([
+    {messageId: whole.current_node, role: 'assistant', text: '<p>See <a href="/help">manual</a>.</p><pre><code>line1\n\n\nline4</code></pre><span role="math">x²</span>'},
+    {messageId: 'additional', role: 'user', text: 'next question'},
+  ]);
+  const result = await prepareWholeConversationExport(CONV_ID);
+  expect(result.messages[1].text).toBe(source);
+  expect(result.messages[1].attachments).toEqual([{name: 'notes.txt', mimeType: 'text/plain'}]);
+  expect(result.messages.at(-1)?.messageId).toBe('additional');
+});
+
+it('refreshes a regenerated answer and exports just the active branch', async () => {
+  __resetConversationCaptureServiceForTests();
+  const capture = getConversationCaptureService();
+  const original = api(2);
+  capture.ingest(CONV_ID, original);
+  const old = capture.getLatest(CONV_ID)!.messages;
+  const branch = api(2);
+  const alternative = 'alternative-answer';
+  const originalNode = branch.mapping[branch.current_node];
+  branch.mapping[alternative] = { ...originalNode, id: alternative, message: {
+    ...originalNode.message!, id: alternative, content: {content_type: 'text', parts: ['alternative answer source']},
+  }};
+  branch.mapping[originalNode.parent!].children.push(alternative);
+  branch.current_node = alternative;
+  mount([old[0], {messageId: alternative, role: 'assistant', text: 'alternative answer source'}]);
+  vi.mocked(requestFullConversationCapture).mockReset().mockImplementation(async () => {
+    capture.ingest(CONV_ID, branch);
+    return true;
+  });
+  const result = await prepareWholeConversationExport(CONV_ID);
+  expect(result.messages.map(m => m.messageId)).toEqual([old[0].messageId, alternative]);
+});
+
+it('declines an unverified alternate answer if the API still reports the old branch', async () => {
+  __resetConversationCaptureServiceForTests();
+  const capture = getConversationCaptureService();
+  capture.ingest(CONV_ID, api(2));
+  const [user] = capture.getLatest(CONV_ID)!.messages;
+  mount([user, {messageId: 'regenerated', role: 'assistant', text: 'alternative'}]);
+  vi.mocked(requestFullConversationCapture).mockReset().mockResolvedValue(false);
+  await expect(prepareWholeConversationExport(CONV_ID)).rejects.toThrow();
+  expect(capture.getLatest(CONV_ID)!.messages.some(m => m.messageId === 'regenerated')).toBe(false);
+});

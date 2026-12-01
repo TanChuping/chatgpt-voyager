@@ -827,6 +827,9 @@
   "starredHistory": {
     "message": "收藏记录"
   },
+  "starDeleteHostFailed": {
+    "message": "未能完成取消收藏。请打开该会话后重试；未识别格式的已有数据会保留。"
+  },
   "viewStarredHistory": {
     "message": "收藏消息"
   },
@@ -1218,10 +1221,10 @@
     "message": "图标栏开关"
   },
   "driveAutoAllow": {
-    "message": "自动允许 Google Drive"
+    "message": "自动允许 ChatGPT 网页端 Google Drive 工具"
   },
   "driveAutoAllowHint": {
-    "message": "自动点击 ChatGPT 的 Google Drive 工具授权卡片中的「始终允许」，包括文件上传。默认关闭。后台标签页只要页面仍在运行也能生效。"
+    "message": "仅自动点击 ChatGPT 对话内 Google Drive 连接器授权卡片中的「始终允许」（与本扩展的云端备份无关）。默认关闭。"
   },
   "quotaRing_enable": {
     "message": "显示额度圆环"
@@ -1510,6 +1513,12 @@
   },
   "folderAsProject_setInstructions": {
     "message": "设置指令"
+  },
+  "folderInstructionsChangedBeforeSave": {
+    "message": "编辑期间，文件夹指令发生了变化。草稿已保留。再次点击「保存」会覆盖当前指令。"
+  },
+  "folderInstructionsRemovedBeforeSave": {
+    "message": "此文件夹已被删除。请在关闭编辑器前复制草稿。"
   },
   "folderAsProject_editInstructions": {
     "message": "编辑指令"
@@ -2009,6 +2018,12 @@
   "folder_import_corrupted_data": {
     "message": "文件夹备份包含无效数据。"
   },
+  "folderReadonlyBackup": {
+    "message": "现有文件夹库无法读取。可以下载上次可读备份的副本。"
+  },
+  "folderConcurrentEdit": {
+    "message": "另一标签页修改了同一项文件夹数据。你的修改保留在此页，请先导出文件夹再刷新。"
+  },
   "folder_import_save_failed": {
     "message": "无法保存导入的文件夹，请检查扩展存储后重试。"
   },
@@ -2125,6 +2140,9 @@
   },
   "textHighlightCancel": {
     "message": "取消"
+  },
+  "textHighlightEditConflict": {
+    "message": "这条高亮已在其他位置更改。请先复制草稿，关闭编辑器，再重新打开高亮。"
   },
   "textHighlightStorageError": {
     "message": "无法保存高亮。"
@@ -2266,5 +2284,269 @@
   },
   "transferClose": {
     "message": "关闭"
+  },
+  "customWebsiteGrantAccess": {
+    "message": "授权此网站"
+  },
+  "customWebsiteAccessGranted": {
+    "message": "已在本机授权此网站。"
+  },
+  "customWebsiteReserved": {
+    "message": "Google API 与 OAuth 授权域名不能添加为自定义提示词网站。"
+  },
+  "cloudSyncSectionTitle": {
+    "message": "备份与云同步"
+  },
+  "cloudSyncNavEntry": {
+    "message": "Google Drive 云备份"
+  },
+  "cloudSyncTitle": {
+    "message": "Google Drive 云备份"
+  },
+  "cloudSyncSubtitle": {
+    "message": "手动将完整性校验快照追加保存到你自己的 Google Drive（仅 drive.file 最小权限），绝不覆盖旧快照，关闭页面即零后台开销。"
+  },
+  "cloudSyncIncognitoBlocked": {
+    "message": "为防止跨会话串号污染，无痕/隐私窗口下已禁用云端备份。"
+  },
+  "cloudSyncBrowserUnsupported": {
+    "message": "基于 chrome.identity 的 Google Drive 授权仅在支持 Chrome Identity 的 Chromium 浏览器中可用。"
+  },
+  "cloudSyncOAuthUnconfiguredTitle": {
+    "message": "当前构建尚未配置 Google OAuth Client ID"
+  },
+  "cloudSyncOAuthUnconfiguredBody": {
+    "message": "请在 .env.local 中设置绑定当前扩展 ID（{extensionId}）的 GPT_VOYAGER_GOOGLE_OAUTH_CLIENT_ID 并重新构建后启用连接。"
+  },
+  "cloudSyncUnpackedIdHint": {
+    "message": "检测到当前未打包扩展 ID（{extensionId}）与 Chrome 应用商店正式版 ID（{storeId}）不同。若本地调试时出现 OAuth item_id 不匹配，可在 .env.local 中配置绑定 {extensionId} 的测试 Client ID。"
+  },
+  "cloudSyncTargetTabLabel": {
+    "message": "已连接的 ChatGPT 标签页"
+  },
+  "cloudSyncAccountStatus": {
+    "message": "当前 ChatGPT 账号：{account}（指纹 {fingerprint} · {origin}）"
+  },
+  "cloudSyncAccountVerifiedFallback": {
+    "message": "已核验登录会话"
+  },
+  "cloudSyncLoginRequired": {
+    "message": "请先在已连接的标签页登录 ChatGPT。云备份必须核验明确的 ChatGPT 账号指纹，未登录状态禁止读写。"
+  },
+  "cloudSyncTabsBusy": {
+    "message": "检测到存在未完成文件夹编辑或未响应的同站点 ChatGPT 标签页。请完成编辑或刷新所有已打开的 ChatGPT 标签页后重试。"
+  },
+  "cloudSyncDriveSectionTitle": {
+    "message": "Google Drive 连接与权限"
+  },
+  "cloudSyncPermissionGrantedContinue": {
+    "message": "已允许扩展访问。请再点一次“连接 Google Drive”完成登录。"
+  },
+  "cloudSyncConnectButton": {
+    "message": "连接 Google Drive"
+  },
+  "cloudSyncConnectedAs": {
+    "message": "已连接 Google Drive 账号：{driveUser}"
+  },
+  "cloudSyncDisconnectSession": {
+    "message": "断开本次会话"
+  },
+  "cloudSyncClearTokenCache": {
+    "message": "清除当前缓存令牌"
+  },
+  "cloudSyncRevokeGrant": {
+    "message": "撤销 Google 授权"
+  },
+  "cloudSyncRemovePermissions": {
+    "message": "移除扩展可选权限"
+  },
+  "cloudSyncAuthDisconnectedNotice": {
+    "message": "已停止当前 Google Drive 会话。"
+  },
+  "cloudSyncTokenClearedNotice": {
+    "message": "已清除浏览器缓存的授权令牌。"
+  },
+  "cloudSyncRevokeUnconfirmed": {
+    "message": "无法确认 Google 已撤销授权。请到 Google 账号的第三方连接中核对并移除 GPT-Voyager。"
+  },
+  "cloudSyncRevokedCacheUnconfirmed": {
+    "message": "Google 已确认撤销授权，但 Chrome 未确认本地令牌缓存已清除。"
+  },
+  "cloudSyncCacheUnconfirmed": {
+    "message": "Chrome 未确认当前令牌缓存已清除。"
+  },
+  "cloudSyncRemovalUnconfirmed": {
+    "message": "Chrome 未确认所有 Drive 权限已移除。请检查扩展的网站访问权限。"
+  },
+  "cloudSyncGrantRevokedNotice": {
+    "message": "已向 Google 撤销 OAuth 授权并清除本地令牌缓存。"
+  },
+  "cloudSyncPermissionsRemovedNotice": {
+    "message": "已移除 Google Drive 可选扩展权限。"
+  },
+  "cloudSyncBindingTitle": {
+    "message": "首次使用或切换账号：请确认云端配对归属"
+  },
+  "cloudSyncBindingBody": {
+    "message": "确认将 Google Drive（{driveUser}）与当前 ChatGPT 账号（{chatAccount} · {origin}）绑定吗？当前浏览器配置文件下的本地数据摘要：{summary}。"
+  },
+  "cloudSyncBindingConfirm": {
+    "message": "确认绑定此账号组合"
+  },
+  "cloudSyncBackupSectionTitle": {
+    "message": "创建云端备份快照"
+  },
+  "cloudSyncBackupHelp": {
+    "message": "将完整数据（文件夹、收藏、钉住文字、高亮、提示词及可同步扩展设置）经 SHA-256 完整性校验后作为新文件上传至 GPT-Voyager Backups 文件夹。"
+  },
+  "cloudSyncBackupButton": {
+    "message": "立即备份到 Google Drive"
+  },
+  "cloudSyncShrinkageWarningTitle": {
+    "message": "检测到本地数据为空或较上次同步快照明显减少"
+  },
+  "cloudSyncShrinkageWarningBody": {
+    "message": "上传只会新增快照（历史云端快照完好保留），但请确认本次数据减少符合预期：{details}"
+  },
+  "cloudSyncBackupConfirmShrinkage": {
+    "message": "确认无误，继续上传新快照"
+  },
+  "cloudSyncBackupSuccess": {
+    "message": "云端快照已上传并通过 SHA-256 完整性校验（快照 ID：{snapshotId}）。"
+  },
+  "cloudSyncUploadBusy": {
+    "message": "另一个工作台正在向此账号上传，请等它完成。"
+  },
+  "cloudSyncBackupReconciled": {
+    "message": "已找回并校验上次中断的上传快照（快照 ID：{snapshotId}），未重复创建文件。 快照生成后所做的新编辑仍需再点一次备份。"
+  },
+  "cloudSyncSnapshotsSectionTitle": {
+    "message": "云端历史快照列表"
+  },
+  "cloudSyncRefreshSnapshots": {
+    "message": "刷新列表"
+  },
+  "cloudSyncSnapshotsEmpty": {
+    "message": "当前 ChatGPT 账号与站点下暂无云端备份快照。"
+  },
+  "cloudSyncMultipleBranchesWarning": {
+    "message": "检测到多个设备产生了 {count} 个并发分支最新快照。请仔细核对导出时间与条目数量，手动选择目标快照 ID 进行合并或替换。"
+  },
+  "cloudSyncColSnapshotId": {
+    "message": "快照 ID"
+  },
+  "cloudSyncColTime": {
+    "message": "导出时间"
+  },
+  "cloudSyncColSummary": {
+    "message": "内容摘要"
+  },
+  "cloudSyncColAction": {
+    "message": "操作"
+  },
+  "cloudSyncBadgeHead": {
+    "message": "分支最新"
+  },
+  "cloudSyncBadgeEmpty": {
+    "message": "空快照"
+  },
+  "cloudSyncInspectButton": {
+    "message": "预览恢复"
+  },
+  "cloudSyncPreviewHeading": {
+    "message": "恢复预览：{source}"
+  },
+  "cloudSyncFavoriteConflictsWarning": {
+    "message": "有 {count} 条同轮次收藏在本地与快照中保存的内容不同：选择「合并」将保留本地版本，选择「替换」将使用快照版本覆盖。"
+  },
+  "cloudSyncReplaceDiffTitle": {
+    "message": "替换模式对所选类别的影响：将移除 {removed} 项、修改 {modified} 项、清空 {notesCleared} 条备注或指令。"
+  },
+  "cloudSyncDiffRemoved": {
+    "message": "将移除"
+  },
+  "cloudSyncDiffModified": {
+    "message": "将修改"
+  },
+  "cloudSyncDiffNoteCleared": {
+    "message": "清空备注/指令"
+  },
+  "cloudSyncReplaceConfirmCheckbox": {
+    "message": "我已核对上方将被移除、修改或清空备注的条目，确认替换所选本地类别。"
+  },
+  "cloudSyncLegacySettingsPresence": {
+    "message": "此旧版快照可更新其中保存的偏好。当前设备会保留快照缺失的设置和本机提示词面板布局。"
+  },
+  "cloudSyncSettingsCheckbox": {
+    "message": "同时恢复扩展设置（更新 {toSet} 项，重置 {toRemove} 项）"
+  },
+  "cloudSyncSettingsCustomFontSkipped": {
+    "message": "本机没有与此快照匹配的可用字体，本次恢复已跳过相关字体设置。"
+  },
+  "cloudSyncSettingsQuotaWarning": {
+    "message": "扩展设置超出 chrome.storage.sync 配额限制（{reason}），无法写入同步存储。"
+  },
+  "cloudSyncRestoreSuccess": {
+    "message": "业务数据恢复完成。{settingsNote}"
+  },
+  "cloudSyncSettingsStatusSkipped": {
+    "message": "扩展设置保持不变（未勾选恢复）。"
+  },
+  "cloudSyncSettingsStatusApplied": {
+    "message": "已同步恢复 {written} 项扩展设置。"
+  },
+  "cloudSyncSettingsStatusNoop": {
+    "message": "可恢复的扩展设置无需更改。"
+  },
+  "cloudSyncSettingsStatusFallback": {
+    "message": "业务数据已成功恢复，但 chrome.storage.sync 写入失败（{error}），仅本地回退设置已更新。"
+  },
+  "cloudSyncSettingsStatusFailed": {
+    "message": "业务数据已成功恢复，但扩展设置未能恢复（{error}）。"
+  },
+  "cloudSyncRecoverySectionTitle": {
+    "message": "本地恢复前自动安全快照（多版本环）"
+  },
+  "cloudSyncRecoveryHelp": {
+    "message": "每次执行云端合并或替换前，系统都会先在此保存一份经校验的本地恢复副本，支持随时离线下载或预览还原。"
+  },
+  "cloudSyncRecoveryEmpty": {
+    "message": "当前账号下暂无本地自动安全快照。"
+  },
+  "cloudSyncRecoveryNeedsVerification": {
+    "message": "注意：上次恢复曾中断或未能完整回滚（涉及类别：{sections}）。请核对本地数据，或使用此受保护快照预览还原。"
+  },
+  "cloudSyncRecoveryAckButton": {
+    "message": "我已核对"
+  },
+  "cloudSyncRecoveryPreviewButton": {
+    "message": "预览从此副本还原"
+  },
+  "cloudSyncRecoveryDownloadButton": {
+    "message": "下载 JSON"
+  },
+  "cloudSyncErrPermissionDenied": {
+    "message": "未授予 Google Drive 访问权限。"
+  },
+  "cloudSyncErrAuthFailed": {
+    "message": "Google Drive 登录授权失败或已过期，请重新连接后重试。"
+  },
+  "cloudSyncErrDriveIdentity": {
+    "message": "Google Drive 账号已变更或无法核验身份，请重新连接。"
+  },
+  "cloudSyncErrListIncomplete": {
+    "message": "Google Drive 返回的快照列表不完整，已中止操作以防漏读更新快照。"
+  },
+  "cloudSyncErrUploadFailed": {
+    "message": "快照上传或服务端 SHA-256 校验失败，已有云端快照未受任何影响。"
+  },
+  "cloudSyncErrDownloadFailed": {
+    "message": "快照下载失败或未通过完整性与格式校验，本地数据未做任何修改。"
+  },
+  "cloudSyncSummaryCompact": {
+    "message": "文件夹 {folders}（{refs} 会话）· 收藏 {stars} · 钉住 {pins} · 高亮 {highlights} · 提示词 {prompts}"
+  },
+  "cloudSyncRecheckTab": {
+    "message": "重新检测"
   }
 }

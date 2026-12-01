@@ -100,8 +100,6 @@ export class KeyboardShortcutService {
    */
   async init(): Promise<void> {
     await this.loadConfig();
-    this.attachKeyboardListener();
-    this.attachStorageListener();
   }
 
   /**
@@ -289,6 +287,7 @@ export class KeyboardShortcutService {
    * Attach storage change listener for cross-tab sync
    */
   private attachStorageListener(): void {
+    if (this.storageChangeHandler) return;
     if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
       this.storageChangeHandler = (changes, areaName) => {
         if (areaName !== 'sync') return;
@@ -415,6 +414,8 @@ export class KeyboardShortcutService {
    */
   on(callback: ShortcutCallback): () => void {
     this.listeners.add(callback);
+    this.attachKeyboardListener();
+    this.attachStorageListener();
     // Return unsubscribe function
     return () => this.off(callback);
   }
@@ -424,6 +425,7 @@ export class KeyboardShortcutService {
    */
   off(callback: ShortcutCallback): void {
     this.listeners.delete(callback);
+    if (!this.listeners.size) this.destroy();
   }
 
   /**
@@ -522,6 +524,7 @@ export class KeyboardShortcutService {
     }
 
     this.listeners.clear();
+    this.resetSequence();
   }
 }
 

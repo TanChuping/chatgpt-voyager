@@ -21,11 +21,6 @@ describe('startFork style injection', () => {
   let cleanup: (() => void) | null = null;
   let sendMessageMock: ReturnType<typeof vi.fn>;
 
-  const flushMicrotasks = async (): Promise<void> => {
-    await Promise.resolve();
-    await Promise.resolve();
-  };
-
   beforeEach(() => {
     vi.useFakeTimers();
     document.head.innerHTML = '';
@@ -79,146 +74,58 @@ describe('startFork style injection', () => {
     expect(css).toMatch(/body\.gv-rtl \.gv-fork-btn[\s\S]*left:\s*calc\(100%\s*\+\s*8px\);/);
   });
 
-  it('anchors fork button beside the native copy button when available', () => {
+  function mountConversation() {
     document.body.innerHTML = `
+      <nav><a href="/c/conv-source">Source</a><a href="/c/conv-fork">Fork</a></nav>
       <main>
-        <div class="user-query-container">
-          <div class="user-query-bubble-with-background">user-1</div>
-          <div class="actions">
-            <div id="copy-anchor">
-              <button data-test-id="copy-button" class="action-button" aria-label="Copy prompt">
-                <mat-icon fonticon="content_copy"></mat-icon>
-              </button>
-            </div>
-          </div>
-        </div>
-        <div class="response-container">
-          <div class="markdown-main-panel">assistant-1</div>
-        </div>
-      </main>
-    `;
+        <section data-testid="conversation-turn-1">
+          <div data-message-author-role="user">User prompt</div>
+          <div id="copy-anchor"><button data-testid="copy-turn-action-button">Copy</button></div>
+        </section>
+        <section data-testid="conversation-turn-2">
+          <div data-message-author-role="assistant"><p>Assistant reply</p></div>
+        </section>
+      </main>`;
+    const user = document.querySelector<HTMLElement>('[data-message-author-role="user"]')!;
+    const assistant = document.querySelector('[data-message-author-role="assistant"]')!;
+    Object.defineProperty(assistant, 'offsetTop', { value: 100, configurable: true });
+    return user;
+  }
 
-    const userContainer = document.querySelector<HTMLElement>('.user-query-container');
-    const responseContainer = document.querySelector<HTMLElement>('.response-container');
-    expect(userContainer).not.toBeNull();
-    expect(responseContainer).not.toBeNull();
-
-    Object.defineProperty(userContainer!, 'offsetTop', { value: 0, configurable: true });
-    Object.defineProperty(responseContainer!, 'offsetTop', { value: 100, configurable: true });
-
+  it('anchors the fork button beside the native user-turn copy button', () => {
+    mountConversation();
     cleanup = startFork();
     vi.advanceTimersByTime(1000);
-
-    const forkButton = document.querySelector<HTMLElement>('.gv-fork-btn');
-    expect(forkButton).not.toBeNull();
-    expect(forkButton?.parentElement?.id).toBe('copy-anchor');
+    expect(document.querySelector('.gv-fork-btn')?.parentElement?.id).toBe('copy-anchor');
   });
 
   it.each([
-    ['/u/1/app/conv-source', '/u/1/app'],
-    ['/u/2/app/conv-source', '/u/2/app'],
-    ['/u/12/app/conv-source', '/u/12/app'],
-    ['/app/conv-source', '/app'],
-  ])(
-    'opens the fork draft under the matching Gemini account route for %s',
-    async (currentPath, expectedPath) => {
-      window.history.replaceState({}, '', currentPath);
-      document.body.innerHTML = `
-        <main>
-          <div class="user-query-container">
-            <div class="user-query-bubble-with-background">user-1</div>
-            <div class="actions">
-              <div id="copy-anchor">
-                <button data-test-id="copy-button" class="action-button" aria-label="Copy prompt">
-                  <mat-icon fonticon="content_copy"></mat-icon>
-                </button>
-              </div>
-            </div>
-          </div>
-          <div class="response-container">
-            <div class="markdown-main-panel">assistant-1</div>
-          </div>
-        </main>
-      `;
-
-      const userContainer = document.querySelector<HTMLElement>('.user-query-container');
-      const responseContainer = document.querySelector<HTMLElement>('.response-container');
-      if (!userContainer || !responseContainer) {
-        throw new Error('test DOM setup failed');
-      }
-
-      Object.defineProperty(userContainer, 'offsetTop', { value: 0, configurable: true });
-      Object.defineProperty(responseContainer, 'offsetTop', { value: 100, configurable: true });
-
-      sendMessageMock.mockImplementation(
-        (
-          rawMessage: unknown,
-          callback: (response: { ok: boolean; [key: string]: unknown }) => void,
-        ) => {
-          const message = rawMessage as { type?: string };
-          if (message.type === 'gv.fork.getForConversation') {
-            callback({ ok: true, nodes: [] });
-            return;
-          }
-          callback({ ok: true });
-        },
-      );
-
-      const openSpy = vi.spyOn(window, 'open').mockReturnValue({} as Window);
-
+    ['/c/conv-source', '/'],
+    ['/g/custom-gpt/c/conv-source', '/g/custom-gpt'],
+  ])('opens a fork from %s in the matching ChatGPT workspace', async (path, target) => {
+    window.history.replaceState({}, '', path);
+    mountConversation();
+    sendMessageMock.mockImplementation((_message, callback) => callback({ ok: true, nodes: [] }));
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    try {
       cleanup = startFork();
-      vi.advanceTimersByTime(1000);
-      await flushMicrotasks();
-
-      const forkButton = document.querySelector<HTMLElement>('.gv-fork-btn');
-      expect(forkButton).not.toBeNull();
-      forkButton?.click();
-
-      const confirmButton = document.querySelector<HTMLElement>('.gv-fork-primary');
-      expect(confirmButton).not.toBeNull();
-      confirmButton?.click();
-
-      expect(openSpy).toHaveBeenCalledWith(`${window.location.origin}${expectedPath}`, '_blank');
-      openSpy.mockRestore();
-    },
-  );
+      await vi.advanceTimersByTimeAsync(1000);
+      document.querySelector<HTMLElement>('.gv-fork-btn')!.click();
+      document.querySelector<HTMLElement>('.gv-fork-primary')!.click();
+      expect(open).toHaveBeenCalledWith(window.location.origin + target, '_blank');
+    } finally {
+      open.mockRestore();
+    }
+  });
 
   it('avoids duplicate branch indicator groups when concurrent refreshes happen', async () => {
-    window.history.replaceState({}, '', '/app/conv-source');
-    document.body.innerHTML = `
-      <main>
-        <a href="/app/conv-source">source</a>
-        <a href="/app/conv-fork">fork</a>
-        <div class="user-query-container">
-          <div class="user-query-bubble-with-background">user-1</div>
-          <div class="actions">
-            <div id="copy-anchor">
-              <button data-test-id="copy-button" class="action-button" aria-label="Copy prompt">
-                <mat-icon fonticon="content_copy"></mat-icon>
-              </button>
-            </div>
-          </div>
-        </div>
-        <div class="response-container">
-          <div class="markdown-main-panel">assistant-1</div>
-        </div>
-      </main>
-    `;
-
-    const userContainer = document.querySelector<HTMLElement>('.user-query-container');
-    const responseContainer = document.querySelector<HTMLElement>('.response-container');
-    const host = document.querySelector<HTMLElement>('.user-query-bubble-with-background');
-    if (!userContainer || !responseContainer || !host) {
-      throw new Error('test DOM setup failed');
-    }
-
-    Object.defineProperty(userContainer, 'offsetTop', { value: 0, configurable: true });
-    Object.defineProperty(responseContainer, 'offsetTop', { value: 100, configurable: true });
+    window.history.replaceState({}, '', '/c/conv-source');
+    const host = mountConversation();
 
     const sourceNode: ForkNode = {
       turnId: 'u-0',
       conversationId: 'conv-source',
-      conversationUrl: 'https://gemini.google.com/app/conv-source',
+      conversationUrl: 'https://chatgpt.com/c/conv-source',
       conversationTitle: 'Source',
       forkGroupId: 'group-1',
       forkIndex: 0,
@@ -227,7 +134,7 @@ describe('startFork style injection', () => {
     const forkNode: ForkNode = {
       ...sourceNode,
       conversationId: 'conv-fork',
-      conversationUrl: 'https://gemini.google.com/app/conv-fork',
+      conversationUrl: 'https://chatgpt.com/c/conv-fork',
       conversationTitle: 'Fork',
       forkIndex: 1,
       createdAt: 2,
@@ -255,27 +162,12 @@ describe('startFork style injection', () => {
 
     cleanup = startFork();
 
-    // Initial setup injection.
-    vi.advanceTimersByTime(1000);
-    await flushMicrotasks();
-
-    // Trigger a second concurrent refresh via mutation observer debounce.
+    await vi.advanceTimersByTimeAsync(1000);
     document.body.appendChild(document.createElement('div'));
-    await flushMicrotasks();
-    vi.advanceTimersByTime(500);
-    await flushMicrotasks();
-
-    // Allow both async indicator fetch rounds to finish.
-    vi.advanceTimersByTime(3000);
-    for (let i = 0; i < 6; i++) {
-      await flushMicrotasks();
-    }
-
-    const sentTypes = sendMessageMock.mock.calls.map(
-      ([rawMessage]) => (rawMessage as { type?: string }).type,
-    );
-    expect(sentTypes).toContain('gv.fork.getForConversation');
-    expect(sentTypes).toContain('gv.fork.getGroup');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sendMessageMock.mock.calls.filter(([message]) => message.type === 'gv.fork.getGroup').length)
+      .toBeGreaterThanOrEqual(2);
+    await vi.advanceTimersByTimeAsync(3000);
 
     expect(host.querySelectorAll('.gv-fork-indicator-group')).toHaveLength(1);
     expect(host.querySelectorAll('.gv-fork-indicator')).toHaveLength(2);

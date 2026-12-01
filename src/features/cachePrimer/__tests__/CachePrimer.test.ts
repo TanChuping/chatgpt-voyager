@@ -236,7 +236,7 @@ describe('CachePrimer', () => {
   describe('installCachePrimerForManager', () => {
     function makeApi(convId: string, msgs: string[]): ApiConversation {
       const mapping: ApiConversation['mapping'] = {};
-      let prev: string | undefined;
+      let prev: string | null = null;
       for (let i = 0; i < msgs.length; i++) {
         const id = `${convId}-msg-${i}`;
         mapping[id] = {
@@ -299,6 +299,23 @@ describe('CachePrimer', () => {
       handle.dispose();
       svc.ingest(uuid, makeApi(uuid, ['after dispose']));
       expect(onPrimed).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps older cached turns when a capture has no verified root', () => {
+      const cache = fakeCache();
+      const svc = new ConversationCaptureService();
+      const handle = installCachePrimerForManager(cache, svc);
+      svc.ingest('conv-x', makeApi('conv-x', ['first', 'second']));
+      const partial = makeApi('conv-x', ['observed']);
+      delete partial.mapping['conv-x-msg-0'].parent;
+      // Use a fresh capture service so its own complete-snapshot guard does
+      // not mask the primer's retention of unseen turns.
+      handle.dispose();
+      const partialOnly = new ConversationCaptureService();
+      const partialHandle = installCachePrimerForManager(cache, partialOnly);
+      partialOnly.ingest('conv-x', partial);
+      expect([...cache.entries.values()].map((entry) => entry.summary)).toEqual(['observed', 'second']);
+      partialHandle.dispose();
     });
 
     it('matches across the namespaced / raw-UUID format split (the regression that bit us)', () => {

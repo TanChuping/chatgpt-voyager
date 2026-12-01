@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { fixBrokenBoldTags } from '../index';
+import { fixBrokenBoldTags, startMarkdownPatcher } from '../index';
 
 describe('fixBrokenBoldTags', () => {
   let container: HTMLDivElement;
@@ -230,4 +230,16 @@ describe('fixBrokenBoldTags', () => {
       );
     });
   });
+});
+it('limits runtime repairs to assistant output and handles streamed text updates', async () => {
+  document.body.innerHTML = '<p id="sidebar">**literal**</p><article data-message-author-role="user">**mine**</article><article data-message-author-role="assistant"><p>**repair**</p><p id="stream">stream</p></article>';
+  const stop = startMarkdownPatcher();
+  try {
+    expect(document.querySelector('#sidebar')?.textContent).toBe('**literal**');
+    expect(document.querySelector('[data-message-author-role="user"]')?.textContent).toBe('**mine**');
+    expect(document.querySelector('article strong')?.textContent).toBe('repair');
+    (document.querySelector('#stream')!.firstChild as Text).data = '**later**';
+    await Promise.resolve();
+    expect(document.querySelector('#stream strong')?.textContent).toBe('later');
+  } finally { stop(); document.body.replaceChildren(); }
 });

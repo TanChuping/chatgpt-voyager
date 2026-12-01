@@ -69,6 +69,17 @@ describe('chat input helpers', () => {
     mockInsertTextCommand();
   });
 
+  it('selects only the active page composer even before the compatibility shim runs', () => {
+    document.body.innerHTML = `
+      <section data-app-shell-active-page="false"><main><textarea id="prompt-textarea"></textarea></main></section>
+      <section data-app-shell-active-page="true"><main><form><div contenteditable="true" role="textbox" id="current"></div></form></main></section>`;
+    const current = document.getElementById('current')!;
+    [document.getElementById('prompt-textarea')!, current].forEach(setVisibleRect);
+    expect(findChatInput()).toBe(current);
+    current.closest('section')!.setAttribute('data-app-shell-active-page', 'false');
+    expect(findChatInput({ requireVisible: false })).toBeNull();
+  });
+
   it('finds the visible Gemini input element', () => {
     document.body.innerHTML = `
       <rich-textarea>
@@ -100,6 +111,36 @@ describe('chat input helpers', () => {
     setVisibleRect(visibleInput);
 
     expect(findChatInput()).toBe(visibleInput);
+  });
+
+  it('uses the ChatGPT editor without a role rather than a visible settings textarea', () => {
+    document.body.innerHTML = '<div role="dialog"><textarea></textarea></div><form data-type="unified-composer"><div id="prompt-textarea" contenteditable="true"></div></form>';
+    const other = document.querySelector('textarea')!;
+    const composer = document.getElementById('prompt-textarea')!;
+    setVisibleRect(other);
+    setVisibleRect(composer);
+    expect(findChatInput()).toBe(composer);
+  });
+
+  it('never sends prompt or quote text into the manager’s own editor', () => {
+    document.body.innerHTML = '<div id="gv-pm-panel"><textarea></textarea></div>';
+    const editor = document.querySelector('textarea')!;
+    setVisibleRect(editor);
+    expect(insertTextIntoChatInput('selected prompt')).toBe(false);
+    expect(editor.value).toBe('');
+  });
+
+  it('falls back only for the uninserted suffix of a multiline prompt', () => {
+    const target = document.createElement('div');
+    target.contentEditable = 'true';
+    document.body.append(target);
+    const original = document.execCommand;
+    Object.defineProperty(document, 'execCommand', { configurable: true, value:
+      (command: string, ui: boolean, text?: string) =>
+        command === 'insertParagraph' ? false : original.call(document, command, ui, text),
+    });
+    expect(insertTextIntoChatInput('one\ntwo', target)).toBe(true);
+    expect(target.innerHTML).toBe('one<br>two');
   });
 
   it('prefers the visible Voyager plain-text editor over the hidden native editor', () => {

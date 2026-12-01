@@ -32,7 +32,6 @@ import {
   startCoreFeatures,
 } from './bootstrap/runtime';
 import { startFolderManager } from './folder/index';
-import { startGentleDarkMode } from './gentleDarkMode/index';
 import { initKaTeXConfig } from './katexConfig';
 import { startPromptManager } from './prompt/index';
 import { startChatGptDomCompat } from './shared/domCompat';
@@ -142,7 +141,6 @@ function bootstrapContentScript(): void {
         },
         { id: 'timeline', start: startTimeline },
         { id: 'folder', start: startFolderManager },
-        { id: 'gentle-dark', start: startGentleDarkMode },
         { id: 'prompt', start: startPromptManager },
       ],
       {

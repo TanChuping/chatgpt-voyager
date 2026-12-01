@@ -30,6 +30,11 @@ export async function migrateLegacyTimelineStorage(): Promise<TimelinePrivateMig
 }
 
 export function getTimelinePrivateItemSync(key: string): string | null {
+  // Other tabs can restore a conversation while this tab is showing a different one.
+  // Only the active conversation receives a manager refresh on a storage event.
+  if (key.startsWith(TIMELINE_TEXT_PINS_PREFIX) || key.startsWith(TIMELINE_STARS_PREFIX)) {
+    return readLegacyItem(key);
+  }
   if (memory.has(key)) return memory.get(key) ?? null;
   const value = readLegacyItem(key);
   if (value !== null) memory.set(key, value);

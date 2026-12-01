@@ -1,216 +1,102 @@
-/**
- * Output-shape tests for the three simplified exporters. The filter
- * itself is covered in `simpleFilter.test.ts`; these tests focus on
- * "given a conversation that includes noise, does each format produce
- * a clean transcript?".
- */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 
 import { installEnglishLocale } from '@/tests/localeFixture';
-
 import type { LinearConversation, LinearMessage } from '../../conversationApi/types';
-import { toHtml } from '../HtmlExporter';
+import { toHtml, toHtmlBlobParts } from '../HtmlExporter';
 import { toJsonSimple } from '../JsonSimpleExporter';
+import { toMarkdown } from '../MarkdownExporter';
 import { toMarkdownSimple } from '../MarkdownSimpleExporter';
 
 beforeEach(installEnglishLocale);
 
-function msg(partial: Partial<LinearMessage>): LinearMessage {
-  return {
-    turnId: partial.turnId ?? 'u-x',
-    messageId: partial.messageId ?? 'x',
-    role: partial.role ?? 'assistant',
-    authorName: partial.authorName ?? null,
-    text: partial.text ?? '',
-    attachments: partial.attachments ?? [],
-    createTime: partial.createTime ?? null,
-    contentType: partial.contentType,
-    channel: partial.channel,
-  };
+function message(role: LinearMessage['role'], text: string, extra: Partial<LinearMessage> = {}): LinearMessage {
+  return { role, text, messageId: text, turnId: text, attachments: [], createTime: 1, contentType: 'text', ...extra };
 }
 
-/**
- * Mirrors the live observation: user → commentary narration → final
- * answer → code block → tool output. Standard exporters keep all five;
- * simplified exporters should keep two (user + final answer).
- */
-function noisyConversation(): LinearConversation {
-  return {
-    id: 'c-1',
-    title: 'Merge Sort',
-    createTime: 1700000000,
-    updateTime: null,
-    messages: [
-      msg({
-        role: 'user',
-        text: 'Make me a Merge Sort visualiser please.',
-        contentType: 'text',
-        createTime: 1700000010,
-      }),
-      msg({
-        role: 'assistant',
-        text: 'About to build a single-file HTML page...',
-        contentType: 'text',
-        channel: 'commentary',
-        createTime: 1700000020,
-      }),
-      msg({
-        role: 'assistant',
-        text: 'from pathlib import Path\nhtml = "..."',
-        contentType: 'code',
-        channel: 'commentary',
-        createTime: 1700000030,
-      }),
-      msg({
-        role: 'tool',
-        authorName: 'python',
-        text: 'Created: /mnt/data/merge_sort.html',
-        contentType: 'execution_output',
-        createTime: 1700000040,
-      }),
-      msg({
-        role: 'assistant',
-        text: 'Done — [open the visualiser](sandbox:/mnt/data/merge_sort.html)',
-        contentType: 'text',
-        channel: 'final',
-        createTime: 1700000050,
-      }),
-    ],
-  };
+function conversation(messages: LinearMessage[]): LinearConversation {
+  return { id: 'conv-1', title: 'Large <chat>', createTime: 1, updateTime: null, messages };
 }
 
-describe('toMarkdownSimple', () => {
-  it('emits only the user message and the final assistant reply', () => {
-    const md = toMarkdownSimple(noisyConversation());
-    expect(md).toContain('# Merge Sort');
-    expect(md).toContain('## You');
-    expect(md).toContain('## ChatGPT');
-    expect(md).toContain('Make me a Merge Sort visualiser');
-    expect(md).toContain('open the visualiser');
-    // None of the noise should leak
-    expect(md).not.toContain('About to build');
-    expect(md).not.toContain('from pathlib');
-    expect(md).not.toContain('Created: /mnt/data');
-    expect(md).not.toContain('> [python]');
-  });
+const attachment = { name: 'paper.pdf', mimeType: 'application/pdf' };
+const question = 'Solve $x^2$ <script>example()</script>';
+const answer = 'Result: $$x = \\pm i$$';
+const timestamp = '1970-01-01T00:00:01.000Z';
 
-  it('includes timestamps in role headings', () => {
-    const md = toMarkdownSimple(noisyConversation());
-    expect(md).toMatch(/## You \(\d{4}-\d{2}-\d{2}T/);
-    expect(md).toMatch(/## ChatGPT \(\d{4}-\d{2}-\d{2}T/);
-  });
+function transcript() {
+  return conversation([
+    message('user', question, { contentType: 'multimodal_text' }),
+    message('assistant', 'noise: commentary', { channel: 'commentary' }),
+    ...['code', 'thoughts', 'reasoning_recap', 'model_editable_context', 'unknown_type'].map(
+      contentType => message('assistant', 'noise: ' + contentType, { contentType }),
+    ),
+    message('system', 'noise: system'), message('tool', 'noise: tool', { authorName: 'browser' }),
+    message('assistant', answer, { channel: 'final' }),
+    message('assistant', 'legacy', { channel: null, contentType: 'multimodal_text' }),
+    message('assistant', 'implicit channel'), message('user', ' '), message('assistant', ''),
+    message('user', '', { attachments: [attachment] }),
+  ]);
+}
 
-  it('lists attachments under the user message', () => {
-    const conv: LinearConversation = {
-      id: 'c',
-      title: 'T',
-      createTime: 1700000000,
-      updateTime: null,
-      messages: [
-        msg({
-          role: 'user',
-          text: 'See attached',
-          contentType: 'text',
-          attachments: [{ name: 'paper.pdf', mimeType: 'application/pdf' }],
-          createTime: 1700000010,
-        }),
-      ],
-    };
-    const md = toMarkdownSimple(conv);
-    expect(md).toContain('**Attachments**');
-    expect(md).toContain('paper.pdf');
-  });
+it('keeps the complete Markdown transcript, including tool author, math and attachments', () => {
+  const markdown = toMarkdown(transcript());
+  for (const fragment of ['# Large <chat>', 'conv-1', '## You — ', '## ChatGPT — ', timestamp,
+    question, answer, '> [browser]', '> noise: tool', '**Attachments**', attachment.name]) {
+    expect(markdown).toContain(fragment);
+  }
 });
 
-describe('toJsonSimple', () => {
-  it('emits exactly v=1 shape with role/text/createTime', () => {
-    const json = JSON.parse(toJsonSimple(noisyConversation()));
-    expect(json.v).toBe(1);
-    expect(json.title).toBe('Merge Sort');
-    expect(typeof json.createTime).toBe('string'); // ISO
-    expect(json.messages).toHaveLength(2);
-    expect(json.messages[0]).toMatchObject({ role: 'user' });
-    expect(json.messages[1]).toMatchObject({ role: 'assistant' });
-    // No internal fields leaked
-    for (const m of json.messages) {
-      expect(m).not.toHaveProperty('turnId');
-      expect(m).not.toHaveProperty('messageId');
-      expect(m).not.toHaveProperty('contentType');
-      expect(m).not.toHaveProperty('channel');
-    }
-  });
-
-  it('drops commentary / code / tool / system noise', () => {
-    const json = JSON.parse(toJsonSimple(noisyConversation()));
-    const allText = JSON.stringify(json);
-    expect(allText).not.toContain('About to build');
-    expect(allText).not.toContain('from pathlib');
-    expect(allText).not.toContain('Created: /mnt/data');
-  });
-
-  it('emits ISO timestamps, not epoch seconds', () => {
-    const json = JSON.parse(toJsonSimple(noisyConversation()));
-    expect(json.messages[0].createTime).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
-  });
-
-  it('omits empty attachments arrays', () => {
-    const json = JSON.parse(toJsonSimple(noisyConversation()));
-    for (const m of json.messages) {
-      if (!m.attachments) continue;
-      expect(m.attachments.length).toBeGreaterThan(0);
-    }
-  });
+it('serializes visible turns only in v1 simple JSON, without mutating the capture', () => {
+  const input = transcript();
+  const original = JSON.stringify(input);
+  const output = JSON.parse(toJsonSimple(input));
+  expect(output).toEqual({ v: 1, title: input.title, createTime: timestamp, messages: [
+    { role: 'user', text: question, createTime: timestamp },
+    { role: 'assistant', text: answer, createTime: timestamp },
+    { role: 'assistant', text: 'legacy', createTime: timestamp },
+    { role: 'assistant', text: 'implicit channel', createTime: timestamp },
+    { role: 'user', text: '', createTime: timestamp, attachments: [attachment] },
+  ] });
+  expect(JSON.stringify(input)).toBe(original);
 });
 
-describe('toHtml', () => {
-  it('escapes HTML special characters in user content', () => {
-    const conv: LinearConversation = {
-      id: 'c',
-      title: 'T <script>',
-      createTime: null,
-      updateTime: null,
-      messages: [
-        msg({
-          role: 'user',
-          text: '<script>alert(1)</script>',
-          contentType: 'text',
-          createTime: 1700000010,
-        }),
-        msg({
-          role: 'assistant',
-          text: 'safe response',
-          contentType: 'text',
-          channel: 'final',
-          createTime: 1700000020,
-        }),
-      ],
-    };
-    const html = toHtml(conv);
-    expect(html).not.toContain('<script>alert(1)</script>');
-    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-    expect(html).toContain('T &lt;script&gt;');
-  });
+it('retains the visible messages, timestamps and attachment in simple Markdown', () => {
+  const markdown = toMarkdownSimple(transcript());
+  expect(markdown).toContain('## You (' + timestamp + ')');
+  expect(markdown).toContain('## ChatGPT (' + timestamp + ')');
+  for (const text of [question, answer, 'legacy', 'implicit channel', '**Attachments**', attachment.name]) {
+    expect(markdown).toContain(text);
+  }
+  expect(markdown).not.toContain('noise:');
+});
 
-  it('drops Code Interpreter / tool messages from the rendered HTML', () => {
-    const html = toHtml(noisyConversation());
-    expect(html).not.toContain('from pathlib');
-    expect(html).not.toContain('Created: /mnt/data');
-    expect(html).not.toContain('About to build');
-    expect(html).toContain('Make me a Merge Sort');
-    expect(html).toContain('open the visualiser');
-  });
+it('renders parseable HTML with escaped user content and no hidden messages', () => {
+  const html = toHtml(transcript());
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  expect(doc.doctype?.name).toBe('html');
+  expect(doc.title).toBe('Large <chat>');
+  expect(doc.querySelector('article.user pre')?.textContent).toBe(question);
+  expect(doc.querySelector('article.assistant pre')?.textContent).toBe(answer);
+  expect(doc.querySelector('time')?.dateTime).toBe(timestamp);
+  expect(doc.querySelector('script')).toBeNull();
+  expect(doc.body.textContent).not.toContain('noise:');
+});
 
-  it('emits a complete, parseable HTML document', () => {
-    const html = toHtml(noisyConversation());
-    expect(html).toMatch(/^<!DOCTYPE html>/);
-    expect(html).toContain('<title>Merge Sort</title>');
-    expect(html).toContain('<article class="message user">');
-    expect(html).toContain('<article class="message assistant">');
-    expect(html.trim()).toMatch(/<\/html>$/);
+it('yields during large HTML downloads and round-trips Unicode across Blob part boundaries', async () => {
+  const text = 'a'.repeat(1023) + '𠮷😀尾' + '<tag>&"'.repeat(2000);
+  const yieldToMain = vi.fn(async () => {});
+  const parts = await toHtmlBlobParts(conversation([message('assistant', text)]), {
+    chunkSize: 1024, yieldEveryChunks: 2, yieldToMain,
   });
-
-  it('emits timestamps in <time> elements', () => {
-    const html = toHtml(noisyConversation());
-    expect(html).toMatch(/<time datetime="\d{4}-\d{2}-\d{2}T/);
+  expect(parts.length).toBeGreaterThan(8);
+  expect(yieldToMain).toHaveBeenCalled();
+  const html = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(new Blob(parts, { type: 'text/html' }));
   });
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  expect(doc.querySelector('meta[charset]')?.getAttribute('charset')).toBe('UTF-8');
+  expect(doc.querySelector('pre.content')?.textContent).toBe(text);
+  expect(doc.querySelector('tag')).toBeNull();
 });

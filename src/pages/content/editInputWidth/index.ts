@@ -11,6 +11,7 @@
  * inside the user message block, centred on the column at the same width.
  * The 2026-07 textarea rules and the Gemini-era `.edit-mode` rules remain.
  */
+import { watchLayoutWidth } from '../shared/watchLayoutWidth';
 import { addPageExitListener } from '@/core/utils/pageLifecycle';
 
 import { COMPOSER_WIDTH_HOST_SELECTOR, measureThreadGutter } from '../chatgptDom';
@@ -19,23 +20,8 @@ const STYLE_ID = 'gpt-voyager-edit-input-width';
 const VALUE_KEY = 'gptEditInputWidth';
 const ENABLED_KEY = 'gvEditInputWidthEnabled';
 const DEFAULT_PERCENT = 60;
-const MIN_PERCENT = 30;
-const MAX_PERCENT = 100;
-const LEGACY_BASELINE_PX = 1200;
-
 const CURRENT_EDIT_TURN_SELECTOR =
   'section[data-testid^="conversation-turn"][data-turn="user"]:has(textarea)';
-
-const clampPercent = (value: number, min: number, max: number) =>
-  Math.min(max, Math.max(min, Math.round(value)));
-
-const normalizePercent = (value: number, fallback: number) => {
-  if (!Number.isFinite(value)) return fallback;
-  if (value > MAX_PERCENT) {
-    return clampPercent((value / LEGACY_BASELINE_PX) * 100, MIN_PERCENT, MAX_PERCENT);
-  }
-  return clampPercent(value, MIN_PERCENT, MAX_PERCENT);
-};
 
 let threadGutterPx: number | null = null;
 let gutterObserver: MutationObserver | null = null;
@@ -104,7 +90,7 @@ function buildStyle(percent: number): string {
 
 function applyWidth(widthPercent: number): void {
   threadGutterPx = measureThreadGutter() ?? threadGutterPx;
-  const css = buildStyle(normalizePercent(widthPercent, DEFAULT_PERCENT));
+  const css = buildStyle(widthPercent);
   let style = document.getElementById(STYLE_ID) as HTMLStyleElement | null;
   if (!style) {
     style = document.createElement('style');
@@ -137,7 +123,7 @@ function watchForThreadGutter(): void {
       if (enabled) applyWidth(currentWidthPercent);
     }, 300);
   });
-  gutterObserver.observe(document.body, { childList: true, subtree: true });
+  gutterObserver.observe(document.body, { childList: true, subtree: true, attributeFilter: ['data-app-shell-active-page'] });
 }
 
 function removeStyles(): void {
@@ -145,29 +131,11 @@ function removeStyles(): void {
   document.getElementById(STYLE_ID)?.remove();
 }
 
-type StorageChangeHandler = (
-  changes: Record<string, chrome.storage.StorageChange>,
-  area: string,
-) => void;
-
 let started = false;
-let active = false;
-let lifecycleGeneration = 0;
-let settingsRevision = 0;
-let widthRevision = 0;
-let enabledRevision = 0;
 let currentWidthPercent = DEFAULT_PERCENT;
 let enabled = false;
-let storageChangeHandler: StorageChangeHandler | null = null;
+let stopWatchingWidth: (() => void) | null = null;
 let removePageExitListener: (() => void) | null = null;
-
-function persistSyncValue(value: Record<string, unknown>): void {
-  try {
-    chrome.storage?.sync?.set(value);
-  } catch {
-    // A torn-down extension context cannot be repaired from the page.
-  }
-}
 
 function updatePageExitListener(): void {
   if (enabled && !removePageExitListener) {
@@ -178,39 +146,11 @@ function updatePageExitListener(): void {
   }
 }
 
-function applyStoredWidth(value: unknown): void {
-  const normalized = normalizePercent(
-    typeof value === 'number' ? value : DEFAULT_PERCENT,
-    DEFAULT_PERCENT,
-  );
-  currentWidthPercent = normalized;
-  if (enabled) applyWidth(currentWidthPercent);
-
-  if (typeof value === 'number' && value !== normalized) {
-    persistSyncValue({ [VALUE_KEY]: normalized });
-  }
-}
-
-function applyEnabled(value: unknown): void {
-  enabled = value === true;
-  if (enabled) applyWidth(currentWidthPercent);
-  else removeStyles();
-  updatePageExitListener();
-}
-
 export function stopEditInputWidthAdjuster(): void {
-  if (!started && !active) return;
-
-  active = false;
-  lifecycleGeneration += 1;
+  if (!started) return;
   removeStyles();
-
-  if (storageChangeHandler) {
-    try {
-      chrome.storage?.onChanged?.removeListener(storageChangeHandler);
-    } catch {}
-    storageChangeHandler = null;
-  }
+  stopWatchingWidth?.();
+  stopWatchingWidth = null;
 
   if (removePageExitListener) {
     removePageExitListener();
@@ -230,47 +170,13 @@ export function startEditInputWidthAdjuster(): () => void {
   if (started) return stopEditInputWidthAdjuster;
 
   started = true;
-  active = true;
-  const generation = ++lifecycleGeneration;
-  const requestRevision = settingsRevision;
-
-  storageChangeHandler = (changes, area) => {
-    if (!active || area !== 'sync') return;
-
-    if (changes[VALUE_KEY] !== undefined) {
-      widthRevision = ++settingsRevision;
-      applyStoredWidth(changes[VALUE_KEY].newValue);
-    }
-
-    if (changes[ENABLED_KEY] !== undefined) {
-      enabledRevision = ++settingsRevision;
-      applyEnabled(changes[ENABLED_KEY].newValue);
-    }
-  };
-
-  chrome.storage?.onChanged?.addListener(storageChangeHandler);
-
-  try {
-    chrome.storage?.sync?.get([VALUE_KEY, ENABLED_KEY], (result) => {
-      if (!active || generation !== lifecycleGeneration) return;
-
-      const storedWidth = result?.[VALUE_KEY];
-      if (widthRevision <= requestRevision) applyStoredWidth(storedWidth);
-
-      if (enabledRevision <= requestRevision) {
-        const storedEnabled = result?.[ENABLED_KEY];
-        const migratedEnabled =
-          storedEnabled === undefined &&
-          typeof storedWidth === 'number' &&
-          normalizePercent(storedWidth, DEFAULT_PERCENT) !== DEFAULT_PERCENT;
-
-        applyEnabled(storedEnabled === true || migratedEnabled);
-        if (migratedEnabled) persistSyncValue({ [ENABLED_KEY]: true });
-      }
-    });
-  } catch {
-    // Keep the storage listener available if the initial read races teardown.
-  }
+  stopWatchingWidth = watchLayoutWidth(VALUE_KEY, ENABLED_KEY, DEFAULT_PERCENT, (percent, active) => {
+    currentWidthPercent = percent;
+    enabled = active;
+    if (enabled) applyWidth(percent);
+    else removeStyles();
+    updatePageExitListener();
+  });
 
   return stopEditInputWidthAdjuster;
 }

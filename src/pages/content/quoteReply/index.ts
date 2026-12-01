@@ -1,3 +1,4 @@
+import { findActiveConversationRoot } from '../chatgptDom';
 import browser from 'webextension-polyfill';
 
 import { StorageKeys } from '@/core/types/common';
@@ -245,6 +246,7 @@ export function startQuoteReply() {
   let currentSelectionRange: Range | null = null;
   let isInternalClick = false;
   let scrollRafId: number | null = null;
+  const insertionTimers = new Set<ReturnType<typeof setTimeout>>();
   let selectionDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** Update button position based on current selection range's viewport coordinates. */
@@ -448,7 +450,13 @@ export function startQuoteReply() {
       };
 
       // Use a slightly longer delay to wait for any expansion transitions
-      setTimeout(performInsertion, TIMING.INSERTION_DELAY_MS);
+      const route = location.pathname + location.search;
+      const timer = setTimeout(() => {
+        insertionTimers.delete(timer);
+        if (!input.isConnected || route !== location.pathname + location.search || findChatInput() !== input) return;
+        performInsertion();
+      }, TIMING.INSERTION_DELAY_MS);
+      insertionTimers.add(timer);
 
       // Hide button and clear selection state
       hideButton();
@@ -512,8 +520,8 @@ export function startQuoteReply() {
 
       // Check if selection is inside main content area
       // ChatGPT uses <main> or sometimes specific classes. We want to avoid nav, sidebar, etc.
-      const mainContent = document.querySelector('main');
-      if (mainContent && !mainContent.contains(element)) {
+      const mainContent = findActiveConversationRoot();
+      if (!mainContent || !mainContent.contains(element)) {
         hideButton();
         return;
       }
@@ -598,6 +606,8 @@ export function startQuoteReply() {
 
   // Cleanup
   return () => {
+    for (const timer of insertionTimers) clearTimeout(timer);
+    insertionTimers.clear();
     hideButton();
     if (selectionDebounceTimer) clearTimeout(selectionDebounceTimer);
     document.removeEventListener('mouseup', onMouseUp);

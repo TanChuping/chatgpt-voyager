@@ -7,6 +7,7 @@
  * flat-by-time view and a grouped-by-conversation view. Clicking a row in a
  * *different* conversation prompts a confirmation before navigating away.
  */
+import { buildConversationIdFromUrl } from '@/core/utils/conversationIdentity';
 import { getTranslationSyncUnsafe } from '@/utils/i18n';
 
 import { StarredMessagesService } from '../timeline/StarredMessagesService';
@@ -248,6 +249,11 @@ export function mountFavoritesSidebar(args: FavoritesSidebarArgs): FavoritesSide
 
   root.appendChild(allSection);
 
+  const actionError = document.createElement('p');
+  actionError.setAttribute('role', 'alert');
+  actionError.hidden = true;
+  root.appendChild(actionError);
+
   let destroyed = false;
   // Track open/closed state per conversation group while toggling views; falsy
   // = collapsed. Persists for the lifetime of the panel.
@@ -256,7 +262,7 @@ export function mountFavoritesSidebar(args: FavoritesSidebarArgs): FavoritesSide
 
   const handleRowClick = (message: StarredMessage): void => {
     const currentId = args.getCurrentConversationId();
-    if (currentId && message.conversationId === currentId) {
+    if (currentId && (message.conversationId === currentId || buildConversationIdFromUrl(message.conversationUrl) === currentId)) {
       args.onJumpInPage(message.turnId);
     } else {
       void args.onJumpCrossConversation(message);
@@ -265,8 +271,11 @@ export function mountFavoritesSidebar(args: FavoritesSidebarArgs): FavoritesSide
 
   const handleRowRemove = async (message: StarredMessage): Promise<void> => {
     try {
-      await StarredMessagesService.removeStarredMessage(message.conversationId, message.turnId);
+      actionError.hidden = true;
+      await StarredMessagesService.removeStarredMessage(message.conversationId, message.turnId, message.conversationUrl);
     } catch (error) {
+      actionError.textContent = t('starDeleteHostFailed');
+      actionError.hidden = false;
       console.error('[FavoritesSidebar] Failed to remove starred message:', error);
     }
     await refresh();
@@ -288,7 +297,7 @@ export function mountFavoritesSidebar(args: FavoritesSidebarArgs): FavoritesSide
       return;
     }
     const filtered = allMessages
-      .filter((m) => m.conversationId === currentId)
+      .filter((m) => (m.conversationId === currentId || buildConversationIdFromUrl(m.conversationUrl) === currentId))
       .sort((a, b) => b.starredAt - a.starredAt);
     if (filtered.length === 0) {
       renderEmpty(currentList, 'favoritesEmptyCurrent');
@@ -314,7 +323,7 @@ export function mountFavoritesSidebar(args: FavoritesSidebarArgs): FavoritesSide
     for (const m of sorted) {
       allList.appendChild(
         createRow(m, {
-          isCurrentConversation: !!currentId && m.conversationId === currentId,
+          isCurrentConversation: !!currentId && (m.conversationId === currentId || buildConversationIdFromUrl(m.conversationUrl) === currentId),
           showConversationTitle: true,
           onClick: () => handleRowClick(m),
           onRemove: () => {
@@ -391,7 +400,7 @@ export function mountFavoritesSidebar(args: FavoritesSidebarArgs): FavoritesSide
       for (const m of group.messages) {
         body.appendChild(
           createRow(m, {
-            isCurrentConversation: !!currentId && m.conversationId === currentId,
+            isCurrentConversation: !!currentId && (m.conversationId === currentId || buildConversationIdFromUrl(m.conversationUrl) === currentId),
             showConversationTitle: false,
             onClick: () => handleRowClick(m),
             onRemove: () => {

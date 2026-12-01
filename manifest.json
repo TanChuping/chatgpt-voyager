@@ -3,7 +3,7 @@
   "default_locale": "en",
   "name": "__MSG_extName__",
   "description": "__MSG_extDescription__",
-  "version": "1.9.7",
+  "version": "1.9.9",
   "action": {
     "default_popup": "src/pages/popup/index.html",
     "default_icon": {
@@ -30,6 +30,11 @@
     "128": "icon-128.png"
   },
   "permissions": ["storage", "scripting", "notifications"],
+  "optional_permissions": ["identity"],
+  "oauth2": {
+    "client_id": "873243951092-hsmbsin9ia8t69o3osmuchqvdf824gda.apps.googleusercontent.com",
+    "scopes": ["https://www.googleapis.com/auth/drive.file"]
+  },
   "host_permissions": [
     "https://chatgpt.com/*",
     "https://chat.openai.com/*",

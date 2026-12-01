@@ -1,3 +1,4 @@
+import { findNativeAssistantActions, type NativeAssistantActions } from '../shared/nativeAssistantActions';
 import { findTurnAction, findTurnActionBar, getTurnRole } from '../chatgptDom';
 
 export type ResponseActionCopyImageOptions = {
@@ -114,7 +115,7 @@ function insertNextToNativeCopy(
   }
 
   if (copyButton.parentElement) {
-    copyButton.parentElement.insertBefore(copyImageButton, copyButton.nextSibling);
+    if (copyButton.nextElementSibling !== copyImageButton) copyButton.after(copyImageButton);
   } else if (!bar.contains(copyImageButton)) {
     bar.appendChild(copyImageButton);
   }
@@ -123,9 +124,10 @@ function insertNextToNativeCopy(
 function injectForCopyButton(
   copyButton: HTMLElement,
   options: ResponseActionCopyImageOptions,
+  native?: NativeAssistantActions,
 ): HTMLElement | null {
-  if (!isAssistantCopyButton(copyButton)) return null;
-  const bar = findTurnActionBar(copyButton);
+  if (!native && !isAssistantCopyButton(copyButton)) return null;
+  const bar = native?.bar ?? findTurnActionBar(copyButton);
   if (!bar) return null;
 
   const existing = bar.querySelector<HTMLElement>(
@@ -168,6 +170,12 @@ export function injectResponseActionCopyImageButtons(
     if (!bar || visitedBars.has(bar)) continue;
     visitedBars.add(bar);
     const button = injectForCopyButton(copyButton, options);
+    if (button) injected.push(button);
+  }
+  for (const actions of findNativeAssistantActions(root)) {
+    if (visitedBars.has(actions.bar)) continue;
+    visitedBars.add(actions.bar);
+    const button = injectForCopyButton(actions.copy, options, actions);
     if (button) injected.push(button);
   }
   return injected;

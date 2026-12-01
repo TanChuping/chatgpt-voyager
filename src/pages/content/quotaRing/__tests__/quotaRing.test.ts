@@ -111,6 +111,30 @@ describe('quota ring UI', () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(nativeRequests()).toBe(2);
   });
+  it('restores the native usage control when the Voyager rail anchor disappears and reuses it when the avatar returns', async () => {
+    const native = document.createElement('button');
+    native.setAttribute('aria-description', '39% left');
+    native.innerHTML = '<svg><use href="#codex-icon-usage-fill-regular-12"></use></svg>';
+    const footer = document.querySelector<HTMLElement>('.footer')!;
+    const avatar = footer.querySelector('button')!;
+    footer.prepend(native);
+    startQuotaRing();
+    const ready = () => window.dispatchEvent(new MessageEvent('message', {
+      origin: location.origin, data: { ...message().data, nativeReady: true },
+    }));
+    ready();
+    expect(native.classList.contains('gv-quota-native-replaced')).toBe(true);
+    avatar.remove();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(document.querySelector('nav .gv-quota-ring')).toBeNull();
+    expect(native.classList.contains('gv-quota-native-replaced')).toBe(false);
+    footer.append(avatar);
+    await vi.advanceTimersByTimeAsync(200);
+    ready();
+    expect(document.querySelector('nav .gv-quota-ring')).toBeTruthy();
+    expect(native.classList.contains('gv-quota-native-replaced')).toBe(true);
+  });
+
   it('mounts outside the model animation block in the October composer', () => {
     const span = document.querySelector<HTMLElement>('.row > span')!;
     const animation = document.createElement('div');

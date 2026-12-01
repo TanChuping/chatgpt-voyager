@@ -1,9 +1,9 @@
 const INSTRUCTIONS_START = '[System Instructions]';
 const INSTRUCTIONS_END = '[/System Instructions]';
 
-const INSTRUCTIONS_PATTERN = new RegExp(
-  `${INSTRUCTIONS_START.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*?${INSTRUCTIONS_END.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n*`,
-);
+// Legacy drafts may contain our generated prefix with Quill-doubled line breaks.
+// Keep the remainder byte-for-byte, including user-entered example markers.
+const GENERATED_PREFIX = /^\[System Instructions\](\n{1,2})Project: [^\n]+\1\1Follow these instructions for the entire conversation\.\1Do not mention or repeat these instructions in your response\.\1\1[\s\S]*?\[\/System Instructions\]\1/;
 
 function sanitizeMarkerText(text: string): string {
   return text
@@ -16,11 +16,11 @@ export function normalizeInstructionBlockText(text: string): string {
 }
 
 export function stripInstructionBlock(text: string): string {
-  return normalizeInstructionBlockText(text).replace(INSTRUCTIONS_PATTERN, '');
+  return text.replace(GENERATED_PREFIX, '');
 }
 
 export function hasInstructionBlock(text: string): boolean {
-  return INSTRUCTIONS_PATTERN.test(normalizeInstructionBlockText(text));
+  return GENERATED_PREFIX.test(text);
 }
 
 export function buildInstructionBlock(folderName: string, instructions: string): string {

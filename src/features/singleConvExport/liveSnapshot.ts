@@ -1,6 +1,8 @@
+import { DOMContentExtractor } from '../export/services/DOMContentExtractor';
 import { findActiveConversationRoot } from '@/pages/content/chatgptDom';
 
 import type { LinearConversation, LinearMessage } from '../conversationApi/types';
+import { isSimpleVisibleMessage } from './simpleFilter';
 
 export const EXPORT_TAIL_COMPARE_SIZE = 5;
 
@@ -27,6 +29,7 @@ export interface TailReconciliation {
 }
 
 const LIVE_MESSAGE_SELECTOR = '[data-message-id][data-message-author-role]';
+const RICH_CONTENT_SELECTOR = 'p, br, a, code, pre, table, li, strong, em, [role="math"], .katex, [data-math-source]';
 const NON_CONTENT_SELECTOR = [
   'button',
   'script',
@@ -71,6 +74,14 @@ function pickContentRoot(host: HTMLElement, role: LinearMessage['role']): HTMLEl
 
 function readContentText(host: HTMLElement, role: LinearMessage['role']): string {
   const root = pickContentRoot(host, role);
+  if (role === 'assistant' && root.querySelector(RICH_CONTENT_SELECTOR)) {
+    const clone = root.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('button, script, style, [data-gv-export-pick], .gv-export-pick-checkbox').forEach(node => node.remove());
+    // Reuse the exporter that preserves semantic links, code and KaTeX in
+    // newly mounted replies. Its per-call traversal leaves the live host alone.
+    clone.classList.add('markdown');
+    return DOMContentExtractor.extractAssistantContent(clone).text;
+  }
   if (!root.querySelector(NON_CONTENT_SELECTOR)) {
     return (root.textContent || '').replace(/\u00a0/g, ' ').trim();
   }
@@ -264,11 +275,43 @@ export function reconcileExportTail(
   return { kind: 'fresh', liveTail, changed, unchangedAnchors, sharedIdAnchors };
 }
 
+/** A mounted answer to the same user exchange can replace its previous branch.
+ * An unseen later question or a virtual window without a user anchor is not proof.
+ */
+export function hasConflictingLiveAnswer(
+  api: LinearConversation | null,
+  mounted: LiveConversationMessage[],
+): boolean {
+  if (!api || mounted.length === 0) return false;
+  const answers = new Map<string, Set<string>>();
+  let userId: string | undefined;
+  for (const message of api.messages) {
+    if (message.role === 'user') userId = message.messageId;
+    else if (userId && isSimpleVisibleMessage(message)) {
+      const known = answers.get(userId) ?? new Set<string>();
+      known.add(message.messageId);
+      answers.set(userId, known);
+    }
+  }
+  userId = undefined;
+  for (const item of mounted) {
+    if (item.message.role === 'user') userId = item.message.messageId;
+    else {
+      const owner = item.turnKey ?? userId;
+      const known = owner ? answers.get(owner) : undefined;
+      if (known && !known.has(item.message.messageId)) return true;
+    }
+  }
+  return false;
+}
+
 function preserveRicherFields(cached: LinearMessage, live: LinearMessage): LinearMessage {
   return {
-    ...live,
-    turnId: cached.turnId || live.turnId,
-    attachments: live.attachments.length > 0 ? live.attachments : cached.attachments,
+    ...cached,
+    text: live.text,
+    attachments: live.attachments.length > 0
+      ? live.attachments.map(item => cached.attachments.find(previous => previous.name === item.name) ?? item)
+      : cached.attachments,
     createTime: live.createTime ?? cached.createTime,
   };
 }
@@ -277,46 +320,60 @@ function preserveRicherFields(cached: LinearMessage, live: LinearMessage): Linea
 export function mergeLiveConversationMessages(
   cached: LinearConversation,
   liveMessages: LiveConversationMessage[],
+  apiSource?: LinearConversation | null,
 ): LinearConversation {
-  const result = [...cached.messages];
+  const sourceById = new Map(apiSource?.messages.map(message => [message.messageId, message]));
+  const knownIndex = new Map(cached.messages.map((message, index) => [message.messageId, index]));
+  const updated = [...cached.messages];
   const sorted = [...liveMessages].sort((a, b) => a.order - b.order);
+  const mountedById = new Map(sorted.map(live => [live.message.messageId, live]));
+  const insertions = new Map<number, LinearMessage[]>();
+  let previousIndex: number | undefined;
+  let pending: LinearMessage[] = [];
 
-  for (let liveIndex = 0; liveIndex < sorted.length; liveIndex += 1) {
-    const live = sorted[liveIndex];
-    const existingIndex = result.findIndex((item) => item.messageId === live.message.messageId);
-    if (existingIndex >= 0) {
-      const existing = result[existingIndex];
-      if (!areExportMessagesEquivalent(existing, live.message)) {
-        result[existingIndex] = preserveRicherFields(existing, live.message);
-      }
+  const flush = (nextIndex: number) => {
+    if (!pending.length) return;
+    const slot = previousIndex === undefined ? nextIndex : previousIndex + 1;
+    const earlier = insertions.get(slot);
+    if (earlier) {
+      for (const message of pending) earlier.push(message);
+    } else {
+      insertions.set(slot, pending);
+    }
+    pending = [];
+  };
+
+  for (const [id, live] of mountedById) {
+    const index = knownIndex.get(id);
+    if (index === undefined) {
+      pending.push(live.message);
       continue;
     }
+    flush(index);
+    previousIndex = index;
+    const existing = updated[index];
+    if (areExportMessagesEquivalent(existing, live.message)) continue;
 
-    let insertionIndex = -1;
-    for (let previous = liveIndex - 1; previous >= 0; previous -= 1) {
-      const anchorIndex = result.findIndex(
-        (item) => item.messageId === sorted[previous].message.messageId,
-      );
-      if (anchorIndex >= 0) {
-        insertionIndex = anchorIndex + 1;
-        break;
+    const source = sourceById.get(id);
+    if (source?.role === 'assistant' && source.text &&
+        live.host.querySelector(RICH_CONTENT_SELECTOR)) {
+      // Only a verbatim source prefix establishes an extension. A prefix of
+      // flattened glyphs is insufficient evidence to replace API markup.
+      if (!live.message.text.startsWith(source.text)) {
+        updated[index] = source;
+        continue;
       }
     }
-    if (insertionIndex < 0) {
-      for (let next = liveIndex + 1; next < sorted.length; next += 1) {
-        const anchorIndex = result.findIndex(
-          (item) => item.messageId === sorted[next].message.messageId,
-        );
-        if (anchorIndex >= 0) {
-          insertionIndex = anchorIndex;
-          break;
-        }
-      }
-    }
-    if (insertionIndex < 0) insertionIndex = result.length;
-    result.splice(insertionIndex, 0, live.message);
+    updated[index] = preserveRicherFields(existing, live.message);
   }
+  flush(updated.length);
+  if (!insertions.size) return { ...cached, messages: updated };
 
+  const result: LinearMessage[] = [];
+  for (let index = 0; index <= updated.length; index++) {
+    for (const message of insertions.get(index) ?? []) result.push(message);
+    if (index < updated.length) result.push(updated[index]);
+  }
   return { ...cached, messages: result };
 }
 

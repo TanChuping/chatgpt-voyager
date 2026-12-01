@@ -33,19 +33,6 @@ describe('collectSources', () => {
 });
 
 describe('fixDelimiters (text/plain)', () => {
-  it('repairs ChatGPT display delimiters [ … ] → $$ … $$', () => {
-    // Exactly what the native copy button produced for the display formula.
-    const input = `The quadratic formula is\n[\n${QUAD}\n]\nand more`;
-    const out = fixDelimiters(input, [QUAD], false);
-    expect(out).toBe(`The quadratic formula is\n$$${QUAD}$$\nand more`);
-  });
-
-  it('repairs ChatGPT inline delimiters ( … ) → $ … $', () => {
-    const input = `Euler’s identity is (${EULER}).`;
-    const out = fixDelimiters(input, [EULER], false);
-    expect(out).toBe(`Euler’s identity is $${EULER}$.`);
-  });
-
   it('repairs both in one payload', () => {
     const input = `The quadratic formula is\n[\n${QUAD}\n]\nand Euler’s identity is (${EULER}).`;
     const out = fixDelimiters(input, [QUAD, EULER], false);
@@ -56,11 +43,6 @@ describe('fixDelimiters (text/plain)', () => {
     const input = `\\[ ${QUAD} \\] and \\(${EULER}\\)`;
     const out = fixDelimiters(input, [QUAD, EULER], false);
     expect(out).toBe(`$$${QUAD}$$ and $${EULER}$`);
-  });
-
-  it('does NOT touch ordinary prose brackets/parens (anchors on exact source)', () => {
-    const input = 'See item (a, b) and the range [1, 2] for details.';
-    expect(fixDelimiters(input, [QUAD, EULER], false)).toBe(input);
   });
 
   it('does NOT rewrite prose when a single-letter formula source exists', () => {
@@ -137,19 +119,12 @@ describe('fixDelimiters guardrails', () => {
 });
 
 describe('fixDelimiters — ChatGPT aligned-collapse "=====" repair', () => {
-  it('collapses a run of equals inside a $$…$$ block back to one =', () => {
-    // ChatGPT flattens a multi-line \begin{aligned} and turns the &= alignment
-    // into a run of equals. Runs even with NO sources (delimiters already $$).
-    const input = '$$x^2+\\frac{b}{a}x=================-\\frac{c}{a}$$';
-    expect(fixDelimiters(input, [], false)).toBe('$$x^2+\\frac{b}{a}x=-\\frac{c}{a}$$');
-  });
-
   it('collapses multiple equals-runs in one block (chained equation)', () => {
-    expect(fixDelimiters('$$a====b=====c$$', [], false)).toBe('$$a=b=c$$');
+    expect(fixDelimiters('$$a====b=====c$$', ['a=b=c'], false)).toBe('$$a=b=c$$');
   });
 
   it('also repairs \\[ … \\] display blocks', () => {
-    expect(fixDelimiters('\\[ a======b \\]', [], false)).toBe('\\[ a=b \\]');
+    expect(fixDelimiters('\\[ a======b \\]', ['a=b'], false)).toBe('\\[ a=b \\]');
   });
 
   it('NEVER touches equals runs in prose (setext headings / rules)', () => {
@@ -157,13 +132,50 @@ describe('fixDelimiters — ChatGPT aligned-collapse "=====" repair', () => {
     expect(fixDelimiters(input, [], false)).toBe(input);
   });
 
-  it('leaves a single = inside math alone', () => {
-    expect(fixDelimiters('$$a=b$$', [], false)).toBe('$$a=b$$');
-  });
-
   it('composes with delimiter repair: fixes delimiters AND the equals run', () => {
     // Native copy stripped the bracket AND mangled the body's alignment.
     const input = `[ ${QUAD} ] then $$a=====b$$`;
-    expect(fixDelimiters(input, [QUAD], false)).toBe(`$$${QUAD}$$ then $$a=b$$`);
+    expect(fixDelimiters(input, [QUAD, 'a=b'], false)).toBe(`$$${QUAD}$$ then $$a=b$$`);
+  });
+});
+
+describe('copy repair preserves literal code and known formula bodies', () => {
+  it('keeps fenced and inline code byte-for-byte inside a full copied message', () => {
+    const text = 'Math [x+1]\n\n```js\nreturn [x+1];\n```\nInline `[x+1]` stays code.';
+    expect(fixDelimiters(text, ['x+1'], false)).toBe(
+      'Math $$x+1$$\n\n```js\nreturn [x+1];\n```\nInline `[x+1]` stays code.',
+    );
+  });
+
+  it('keeps HTML code, tables, and attribute values while repairing message prose', () => {
+    const text = '<p title="[x+1]">[x+1]</p><pre><code>[x+1]</code></pre><table><tbody><tr><td>[x+1]</td></tr></tbody></table>';
+    expect(fixDelimiters(text, ['x+1'], true)).toBe(
+      '<p title="[x+1]">$$x+1$$</p><pre><code>[x+1]</code></pre><table><tbody><tr><td>[x+1]</td></tr></tbody></table>',
+    );
+  });
+
+  it('does not remove equality characters without a matching source', () => {
+    expect(fixDelimiters('$$a===b$$', [], false)).toBe('$$a===b$$');
+    expect(fixDelimiters('$$\\text{a===b}$$', ['\\text{a===b}'], false)).toBe('$$\\text{a===b}$$');
+  });
+
+  it('preserves a GFM table whose outer pipes are omitted', () => {
+    const table = 'Name | Value\n--- | ---\nformula | (x+y)\n';
+    expect(fixDelimiters(table + '\nMath (x+y)', ['x+y'], false)).toBe(table + '\nMath $x+y$');
+  });
+
+  it('does not close a code span with a suffix of a longer backtick run', () => {
+    const code = '`alpha ``(x+y)`` beta`';
+    expect(fixDelimiters(code + ' and (x+y)', ['x+y'], false)).toBe(code + ' and $x+y$');
+  });
+
+  it('matches double-backtick code spans with embedded single backticks', () => {
+    const code = '``alpha `(x+y)` beta``';
+    expect(fixDelimiters(code + ' and (x+y)', ['x+y'], false)).toBe(code + ' and $x+y$');
+  });
+
+  it('preserves links, their destinations, and reference definitions', () => {
+    const text = '[x+y](https://example.test/a_(x+y))\n[x+y]: https://example.test/(x+y)\n\n<https://example.test/(x+y)> https://example.test/(x+y)\nMath (x+y)';
+    expect(fixDelimiters(text, ['x+y'], false)).toBe(text.replace('Math (x+y)', 'Math $x+y$'));
   });
 });

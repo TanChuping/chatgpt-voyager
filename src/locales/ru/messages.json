@@ -827,6 +827,9 @@
   "starredHistory": {
     "message": "История избранного"
   },
+  "starDeleteHostFailed": {
+    "message": "Не удалось снять отметку. Откройте соответствующий чат и повторите попытку. Данные в неизвестном формате сохраняются."
+  },
   "viewStarredHistory": {
     "message": "Избранные сообщения"
   },
@@ -1218,10 +1221,10 @@
     "message": "Переключатель панели значков"
   },
   "driveAutoAllow": {
-    "message": "Автоматически разрешать Google Drive"
+    "message": "Авторазрешение инструмента Google Drive в ChatGPT"
   },
   "driveAutoAllowHint": {
-    "message": "Автоматически нажимать «Всегда разрешать» в карточках разрешений Google Drive в ChatGPT, включая загрузку файлов. По умолчанию отключено. Работает в фоновых вкладках, пока страница выполняется."
+    "message": "Автоматически нажимает «Всегда разрешать» только в карточках коннектора Google Drive внутри чата ChatGPT (не связано с облачным резервным копированием расширения). По умолчанию отключено."
   },
   "quotaRing_enable": {
     "message": "Показывать кольцо квоты"
@@ -1510,6 +1513,12 @@
   },
   "folderAsProject_setInstructions": {
     "message": "Задать инструкции"
+  },
+  "folderInstructionsChangedBeforeSave": {
+    "message": "Инструкции изменились во время редактирования. Ваш черновик сохранён в редакторе. Чтобы заменить текущие инструкции, ещё раз нажмите «Сохранить»."
+  },
+  "folderInstructionsRemovedBeforeSave": {
+    "message": "Эта папка удалена. Скопируйте черновик, прежде чем закрыть редактор."
   },
   "folderAsProject_editInstructions": {
     "message": "Редактировать инструкции"
@@ -2009,6 +2018,12 @@
   "folder_import_corrupted_data": {
     "message": "Резервная копия папок содержит недопустимые данные."
   },
+  "folderReadonlyBackup": {
+    "message": "Не удалось прочитать сохранённые папки. Можно скачать копию последней доступной резервной копии."
+  },
+  "folderConcurrentEdit": {
+    "message": "В другой вкладке изменены те же данные папки. Ваши правки остались в этой вкладке. Экспортируйте папки перед перезагрузкой."
+  },
   "folder_import_save_failed": {
     "message": "Не удалось сохранить импортированные папки. Проверьте хранилище расширения и повторите попытку."
   },
@@ -2125,6 +2140,9 @@
   },
   "textHighlightCancel": {
     "message": "Отмена"
+  },
+  "textHighlightEditConflict": {
+    "message": "Выделение изменено в другом месте. Скопируйте черновик, закройте редактор и откройте выделение снова."
   },
   "textHighlightStorageError": {
     "message": "Не удалось сохранить выделение."
@@ -2266,5 +2284,269 @@
   },
   "transferClose": {
     "message": "Закрыть"
+  },
+  "customWebsiteGrantAccess": {
+    "message": "Разрешить доступ к сайту"
+  },
+  "customWebsiteAccessGranted": {
+    "message": "Доступ к сайту разрешён на этом устройстве."
+  },
+  "customWebsiteReserved": {
+    "message": "Домены Google API и OAuth нельзя добавлять как пользовательские сайты."
+  },
+  "cloudSyncSectionTitle": {
+    "message": "Резервное копирование и синхронизация"
+  },
+  "cloudSyncNavEntry": {
+    "message": "Облачная копия в Google Drive"
+  },
+  "cloudSyncTitle": {
+    "message": "Облачное резервное копирование Google Drive"
+  },
+  "cloudSyncSubtitle": {
+    "message": "Ручные добавляемые снимки в вашем Google Drive (доступ drive.file). Не перезаписывает существующие файлы в облаке и не работает в фоне."
+  },
+  "cloudSyncIncognitoBlocked": {
+    "message": "Облачное резервное копирование отключено в режиме инкогнито во избежание путаницы между аккаунтами."
+  },
+  "cloudSyncBrowserUnsupported": {
+    "message": "Авторизация Google Drive через chrome.identity доступна только в браузерах на базе Chromium с поддержкой Chrome Identity."
+  },
+  "cloudSyncOAuthUnconfiguredTitle": {
+    "message": "Google OAuth Client ID не настроен в этой сборке"
+  },
+  "cloudSyncOAuthUnconfiguredBody": {
+    "message": "Укажите GPT_VOYAGER_GOOGLE_OAUTH_CLIENT_ID в .env.local (привязанный к ID расширения {extensionId}) и пересоберите расширение."
+  },
+  "cloudSyncUnpackedIdHint": {
+    "message": "Локальный ID расширения ({extensionId}) отличается от ID в Chrome Web Store ({storeId}). При ошибке item_id во время локальной отладки укажите тестовый Client ID для {extensionId} в .env.local."
+  },
+  "cloudSyncTargetTabLabel": {
+    "message": "Подключённая вкладка ChatGPT"
+  },
+  "cloudSyncAccountStatus": {
+    "message": "Аккаунт ChatGPT: {account} (ID {fingerprint} · {origin})"
+  },
+  "cloudSyncAccountVerifiedFallback": {
+    "message": "Проверенная сессия"
+  },
+  "cloudSyncLoginRequired": {
+    "message": "Сначала войдите в ChatGPT в подключённой вкладке. Для облачной копии требуется подтверждённый отпечаток аккаунта ChatGPT."
+  },
+  "cloudSyncTabsBusy": {
+    "message": "В другой открытой вкладке ChatGPT есть несохранённые правки папок или требуется обновление страницы. Завершите редактирование или обновите все вкладки ChatGPT."
+  },
+  "cloudSyncDriveSectionTitle": {
+    "message": "Подключение Google Drive"
+  },
+  "cloudSyncPermissionGrantedContinue": {
+    "message": "Расширению предоставлен доступ. Ещё раз нажмите кнопку подключения к Google Диску, чтобы войти."
+  },
+  "cloudSyncConnectButton": {
+    "message": "Подключить Google Drive"
+  },
+  "cloudSyncConnectedAs": {
+    "message": "Подключено к Google Drive как {driveUser}"
+  },
+  "cloudSyncDisconnectSession": {
+    "message": "Завершить сессию"
+  },
+  "cloudSyncClearTokenCache": {
+    "message": "Удалить текущий токен из кеша"
+  },
+  "cloudSyncRevokeGrant": {
+    "message": "Отозвать доступ Google"
+  },
+  "cloudSyncRemovePermissions": {
+    "message": "Удалить разрешения расширения"
+  },
+  "cloudSyncAuthDisconnectedNotice": {
+    "message": "Сессия Google Drive остановлена."
+  },
+  "cloudSyncTokenClearedNotice": {
+    "message": "Кешированные токены Chrome Identity очищены."
+  },
+  "cloudSyncRevokeUnconfirmed": {
+    "message": "Отзыв доступа не подтверждён. Проверьте GPT-Voyager в списке сторонних подключений аккаунта Google."
+  },
+  "cloudSyncRevokedCacheUnconfirmed": {
+    "message": "Google подтвердил отзыв доступа. Chrome не подтвердил удаление локального токена."
+  },
+  "cloudSyncCacheUnconfirmed": {
+    "message": "Chrome не подтвердил удаление текущего токена из кеша."
+  },
+  "cloudSyncRemovalUnconfirmed": {
+    "message": "Chrome не подтвердил удаление всех разрешений для Диска. Проверьте доступ расширения к сайтам."
+  },
+  "cloudSyncGrantRevokedNotice": {
+    "message": "Доступ Google OAuth отозван, локальный кеш токенов очищен."
+  },
+  "cloudSyncPermissionsRemovedNotice": {
+    "message": "Дополнительные разрешения расширения для Google Drive удалены."
+  },
+  "cloudSyncBindingTitle": {
+    "message": "Подтвердите связку аккаунтов перед синхронизацией"
+  },
+  "cloudSyncBindingBody": {
+    "message": "Связать Google Drive ({driveUser}) с ChatGPT ({chatAccount} на {origin})? Текущие локальные данные в этом профиле браузера: {summary}."
+  },
+  "cloudSyncBindingConfirm": {
+    "message": "Подтвердить связку аккаунтов"
+  },
+  "cloudSyncBackupSectionTitle": {
+    "message": "Создать облачный снимок"
+  },
+  "cloudSyncBackupHelp": {
+    "message": "Загружает проверенный SHA-256 полный снимок (папки, избранное, закрепления, выделения, промпты и настройки) новым файлом в папку GPT-Voyager Backups."
+  },
+  "cloudSyncBackupButton": {
+    "message": "Создать копию в Google Drive сейчас"
+  },
+  "cloudSyncShrinkageWarningTitle": {
+    "message": "Локальные данные пусты или содержат меньше записей, чем последний снимок"
+  },
+  "cloudSyncShrinkageWarningBody": {
+    "message": "Загрузка лишь добавит новый снимок (прежние останутся нетронутыми), но подтвердите, что уменьшение данных ожидаемо: {details}"
+  },
+  "cloudSyncBackupConfirmShrinkage": {
+    "message": "Подтвердить и загрузить новый снимок"
+  },
+  "cloudSyncBackupSuccess": {
+    "message": "Облачный снимок загружен и проверен по SHA-256 (ID: {snapshotId})."
+  },
+  "cloudSyncUploadBusy": {
+    "message": "Для этого аккаунта уже идёт загрузка в другом окне. Дождитесь её завершения."
+  },
+  "cloudSyncBackupReconciled": {
+    "message": "Прерванная ранее загрузка (ID: {snapshotId}) проверена и восстановлена без создания дубликата. Для более поздних изменений нужна новая резервная копия."
+  },
+  "cloudSyncSnapshotsSectionTitle": {
+    "message": "Облачные снимки"
+  },
+  "cloudSyncRefreshSnapshots": {
+    "message": "Обновить список"
+  },
+  "cloudSyncSnapshotsEmpty": {
+    "message": "Для этого аккаунта и домена ChatGPT облачных снимков пока нет."
+  },
+  "cloudSyncMultipleBranchesWarning": {
+    "message": "Обнаружено несколько параллельных последних снимков ({count}) с разных устройств. Проверьте время и количество записей и вручную выберите нужный снимок."
+  },
+  "cloudSyncColSnapshotId": {
+    "message": "Снимок"
+  },
+  "cloudSyncColTime": {
+    "message": "Создан"
+  },
+  "cloudSyncColSummary": {
+    "message": "Содержимое"
+  },
+  "cloudSyncColAction": {
+    "message": "Действие"
+  },
+  "cloudSyncBadgeHead": {
+    "message": "Вершина ветки"
+  },
+  "cloudSyncBadgeEmpty": {
+    "message": "Пустой снимок"
+  },
+  "cloudSyncInspectButton": {
+    "message": "Предпросмотр восстановления"
+  },
+  "cloudSyncPreviewHeading": {
+    "message": "Предпросмотр восстановления: {source}"
+  },
+  "cloudSyncFavoriteConflictsWarning": {
+    "message": "У {count} избранных сообщений различается сохранённый текст локально и в снимке. «Объединить» сохранит локальную версию, «Заменить» перезапишет её версией из снимка."
+  },
+  "cloudSyncReplaceDiffTitle": {
+    "message": "Влияние замены на выбранные категории: будет удалено {removed}, изменено {modified}, очищено заметок/инструкций: {notesCleared}."
+  },
+  "cloudSyncDiffRemoved": {
+    "message": "Удаляется"
+  },
+  "cloudSyncDiffModified": {
+    "message": "Изменяется"
+  },
+  "cloudSyncDiffNoteCleared": {
+    "message": "Заметка очищается"
+  },
+  "cloudSyncReplaceConfirmCheckbox": {
+    "message": "Я проверил(а) удаляемые, изменяемые и очищаемые записи и подтверждаю замену выбранных локальных категорий."
+  },
+  "cloudSyncLegacySettingsPresence": {
+    "message": "Этот старый снимок позволяет обновить записанные настройки. Отсутствующие параметры и расположение панели промптов на этом устройстве сохранятся."
+  },
+  "cloudSyncSettingsCheckbox": {
+    "message": "Также восстановить настройки расширения (обновится: {toSet}, сбросится: {toRemove})"
+  },
+  "cloudSyncSettingsCustomFontSkipped": {
+    "message": "На этом устройстве нет доступного шрифта, соответствующего снимку. Связанные с ним настройки шрифта исключены из восстановления."
+  },
+  "cloudSyncSettingsQuotaWarning": {
+    "message": "Настройки превышают квоту chrome.storage.sync ({reason}) и не могут быть записаны."
+  },
+  "cloudSyncRestoreSuccess": {
+    "message": "Восстановление данных завершено. {settingsNote}"
+  },
+  "cloudSyncSettingsStatusSkipped": {
+    "message": "Настройки расширения оставлены без изменений."
+  },
+  "cloudSyncSettingsStatusApplied": {
+    "message": "Восстановлено настроек расширения: {written}."
+  },
+  "cloudSyncSettingsStatusNoop": {
+    "message": "Доступные для восстановления настройки расширения не требуют изменений."
+  },
+  "cloudSyncSettingsStatusFallback": {
+    "message": "Данные восстановлены, но запись в chrome.storage.sync не удалась ({error}); обновлены только локальные резервные настройки."
+  },
+  "cloudSyncSettingsStatusFailed": {
+    "message": "Данные восстановлены, но настройки расширения восстановить не удалось ({error})."
+  },
+  "cloudSyncRecoverySectionTitle": {
+    "message": "Локальные защитные снимки перед восстановлением"
+  },
+  "cloudSyncRecoveryHelp": {
+    "message": "Перед каждым объединением или заменой из облака GPT-Voyager сохраняет здесь проверенную локальную копию для скачивания или предпросмотра восстановления."
+  },
+  "cloudSyncRecoveryEmpty": {
+    "message": "Для этого аккаунта пока нет локальных защитных снимков."
+  },
+  "cloudSyncRecoveryNeedsVerification": {
+    "message": "Внимание: предыдущее восстановление было прервано или не смогло полностью откатиться (категории: {sections}). Проверьте локальные данные или восстановите их из этой закреплённой копии."
+  },
+  "cloudSyncRecoveryAckButton": {
+    "message": "Отметить проверенным"
+  },
+  "cloudSyncRecoveryPreviewButton": {
+    "message": "Предпросмотр из этой копии"
+  },
+  "cloudSyncRecoveryDownloadButton": {
+    "message": "Скачать JSON"
+  },
+  "cloudSyncErrPermissionDenied": {
+    "message": "Разрешение на доступ к Google Drive не было предоставлено."
+  },
+  "cloudSyncErrAuthFailed": {
+    "message": "Ошибка или истечение авторизации Google Drive. Переподключитесь и повторите попытку."
+  },
+  "cloudSyncErrDriveIdentity": {
+    "message": "Аккаунт Google Drive изменился или не прошёл проверку. Переподключите Google Drive."
+  },
+  "cloudSyncErrListIncomplete": {
+    "message": "Google Drive вернул неполный список файлов. Операция остановлена, чтобы не пропустить более свежие снимки."
+  },
+  "cloudSyncErrUploadFailed": {
+    "message": "Не удалось загрузить снимок или проверить серверный SHA-256. Существующие облачные снимки не затронуты."
+  },
+  "cloudSyncErrDownloadFailed": {
+    "message": "Не удалось скачать снимок или он не прошёл проверку целостности и схемы. Локальные данные не изменены."
+  },
+  "cloudSyncSummaryCompact": {
+    "message": "Папки {folders} (чатов: {refs}) · Избранное {stars} · Закрепления {pins} · Выделения {highlights} · Промпты {prompts}"
+  },
+  "cloudSyncRecheckTab": {
+    "message": "Проверить снова"
   }
 }

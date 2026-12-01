@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { collectMountedTempChatTurns, deliverHandoff } from '../orchestrator';
+import { deliverHandoff, resumePendingHandoff, runTempChatRegret } from '../orchestrator';
 
 class FakeDataTransfer {
   private readonly data = new Map<string, string>();
@@ -56,39 +56,6 @@ describe('temporary-chat handoff orchestration', () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     document.body.innerHTML = '';
-  });
-
-  it('keeps distinct same-text turns when ChatGPT supplies stable message ids', () => {
-    document.body.innerHTML = `
-      <article data-testid="conversation-turn-1">
-        <div data-message-author-role="user" data-message-id="message-a">same question</div>
-      </article>
-      <article data-testid="conversation-turn-3">
-        <div data-message-author-role="user" data-message-id="message-b">same question</div>
-      </article>
-    `;
-
-    const turns = collectMountedTempChatTurns();
-
-    expect(turns).toHaveLength(2);
-    expect(turns.map((turn) => turn.id)).toEqual(['message-a', 'message-b']);
-    expect(turns.map((turn) => turn.text)).toEqual(['same question', 'same question']);
-  });
-
-  it('preserves semantic LaTeX instead of rendered KaTeX glyph text', () => {
-    document.body.innerHTML = `
-      <article data-testid="conversation-turn-2">
-        <div data-message-author-role="assistant" data-message-id="message-math">
-          Result:
-          <span role="math" data-math-source="x^2 + y^2">
-            <span class="katex"><span class="katex-html" aria-hidden="true">visual glyphs</span></span>
-          </span>
-        </div>
-      </article>
-    `;
-
-    expect(collectMountedTempChatTurns()[0]?.text).toContain('$x^2 + y^2$');
-    expect(collectMountedTempChatTurns()[0]?.text).not.toContain('visual glyphs');
   });
 
   it('does not claim attachment success when ChatGPT ignores the file paste', async () => {
@@ -187,5 +154,60 @@ describe('temporary-chat handoff orchestration', () => {
     await expect(result).resolves.toBe(true);
     expect(filePasteCount).toBe(0);
     expect(input.textContent).toContain(delivery.directive);
+  });
+});
+
+describe('handoff storage and acknowledgement', () => {
+  const key = 'gv-pending-temp-regret-handoff';
+  const text = 'recoverable temporary transcript';
+  function pending() {
+    sessionStorage.setItem(key, JSON.stringify({ delivery: { mode: 'inline', text }, storedAt: Date.now() }));
+  }
+  beforeEach(() => {
+    vi.useFakeTimers();
+    history.replaceState(null, '', '/');
+    sessionStorage.clear();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+    history.replaceState(null, '', '/');
+  });
+
+  it('keeps the original temporary chat open when its recovery copy cannot be written', async () => {
+    history.replaceState(null, '', '/?temporary-chat=true');
+    document.body.innerHTML = '<main><div data-message-author-role="user" data-message-id="u">original</div></main><a href="/" data-testid="create-new-chat-button">New chat</a>';
+    const navigate = vi.fn((event: Event) => event.preventDefault());
+    document.querySelector('a')!.addEventListener('click', navigate);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('quota', 'QuotaExceededError'); });
+    const result = runTempChatRegret();
+    document.querySelector<HTMLButtonElement>('.gv-temp-regret-modal__btn--primary')!.click();
+    await vi.advanceTimersByTimeAsync(2700);
+    await result;
+    expect(navigate).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-message-id="u"]')?.textContent).toBe('original');
+    expect(document.querySelector('.gv-temp-regret-overlay__toast--error')).not.toBeNull();
+  });
+
+  it('retains the pending copy when bootstrap lands in an existing conversation', async () => {
+    history.replaceState(null, '', '/c/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
+    pending();
+    document.body.innerHTML = '<textarea id="prompt-textarea">recoverable temporary transcript</textarea>';
+    await resumePendingHandoff();
+    expect(sessionStorage.getItem(key)).not.toBeNull();
+  });
+
+  it('acknowledges the active home composer only, even when a cached page already contains the transcript', async () => {
+    pending();
+    document.body.innerHTML = '<section data-app-shell-active-page="false"><textarea id="prompt-textarea">recoverable temporary transcript</textarea></section><section data-app-shell-active-page="true"><main><form data-type="unified-composer"><textarea></textarea></form></main></section>';
+    const active = document.querySelector<HTMLTextAreaElement>('form textarea')!;
+    vi.spyOn(active, 'getBoundingClientRect').mockReturnValue({height: 30} as DOMRect);
+    // A native handler may already have restored the handoff while the editor mounted.
+    active.value = text;
+    const read = vi.spyOn(active, 'value', 'get');
+    await resumePendingHandoff();
+    expect(read).toHaveBeenCalled();
+    expect(sessionStorage.getItem(key)).toBeNull();
   });
 });

@@ -1,3 +1,5 @@
+import { findActivePageScope } from './shared/activePage';
+import { findNativeAssistantActions } from './shared/nativeAssistantActions';
 import { CONVERSATION_ROW_SELECTOR, conversationTitleFromRow } from './shared/domCompat';
 
 const CONVERSATION_LINK_SELECTOR = 'a[href*="/c/"]';
@@ -393,8 +395,10 @@ export const COMPOSER_WIDTH_HOST_SELECTOR = `${THREAD_WIDTH_HOST_SELECTOR}:not([
  * composer's does not. Null until a thread is open.
  */
 export function measureThreadGutter(): number | null {
-  const scroller = document.querySelector<HTMLElement>('.thread-scroll-container');
-  return scroller ? scroller.offsetWidth - scroller.clientWidth : null;
+  const scroller = findActivePageScope()?.querySelector<HTMLElement>('.thread-scroll-container');
+  if (!scroller) return null;
+  const width = scroller.offsetWidth;
+  return width > 0 ? width - scroller.clientWidth : null;
 }
 
 function findAppShellSidebarPanel(): HTMLElement | null {
@@ -619,6 +623,11 @@ export function getTurnRole(element: HTMLElement): 'user' | 'assistant' | null {
 }
 
 export function findAssistantTurnForElement(element: HTMLElement): HTMLElement | null {
+  const nativeTurn = element.closest<HTMLElement>('[data-turn-key]');
+  if (nativeTurn && !element.closest('[data-chatgpt-search-unit-key]')) {
+    const actions = findNativeAssistantActions(nativeTurn).find(({ bar }) => bar.contains(element));
+    if (actions) return actions.message;
+  }
   const container = findTurnContainer(element);
   if (!container || getTurnRole(container) !== 'assistant') return null;
   return (

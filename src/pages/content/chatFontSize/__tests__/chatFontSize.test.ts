@@ -56,6 +56,19 @@ describe('chatFontSize', () => {
     window.dispatchEvent(event);
   });
 
+  it.each([true, false])('renders fractional settings without rewriting either original (chat enabled %s)', async (chat) => {
+    vi.mocked(chrome.storage.sync.get).mockImplementation(((_keys, callback) => callback({
+      [VALUE_KEY]: 112.5, [CODE_VALUE_KEY]: 111.5, [ENABLED_KEY]: chat, [CODE_ENABLED_KEY]: !chat,
+    })) as typeof chrome.storage.sync.get);
+    const { startChatFontSizeAdjuster } = await import('../index');
+    startChatFontSizeAdjuster();
+    expect((chat ? getInjectedStyle() : getInjectedCodeStyle())?.textContent).toContain(chat ? '113%' : '112%');
+    expect(chrome.storage.sync.set).not.toHaveBeenCalled();
+    storageChangeListeners[0]({ [VALUE_KEY]: {newValue: 113.5}, [CODE_VALUE_KEY]: {newValue: 114.5} }, 'sync');
+    expect((chat ? getInjectedStyle() : getInjectedCodeStyle())?.textContent).toContain(chat ? '114%' : '115%');
+    expect(chrome.storage.sync.set).not.toHaveBeenCalled();
+  });
+
   it('applies font-size styles when enabled', async () => {
     const { startChatFontSizeAdjuster } = await import('../index');
     startChatFontSizeAdjuster();
@@ -64,6 +77,9 @@ describe('chatFontSize', () => {
     expect(style).not.toBeNull();
     const text = style!.textContent ?? '';
     expect(text).toContain('font-size: 120% !important');
+    expect(text).toContain('[data-message-author-role="user"]');
+    expect(text).toContain('[data-message-author-role="assistant"]');
+    expect(text).toContain(':not(pre *, .cm-content *');
     expect(text).not.toContain('pre.cm-content');
     expect(text).not.toContain('.formatted-code-block-internal-container code');
   });
@@ -161,24 +177,5 @@ describe('chatFontSize', () => {
     const text = style!.textContent ?? '';
     // 200 should be clamped to max 150
     expect(text).toContain('font-size: 150% !important');
-  });
-
-  it('targets inner text elements for user and model responses', async () => {
-    const { startChatFontSizeAdjuster } = await import('../index');
-    startChatFontSizeAdjuster();
-
-    const text = getInjectedStyle()!.textContent ?? '';
-    // User message inner selectors
-    expect(text).toContain('.query-text');
-    expect(text).toContain('.query-text-line');
-    expect(text).toContain('.gds-body-l');
-    // Model response inner selectors
-    expect(text).toContain('message-content');
-    expect(text).toContain('model-response .markdown');
-    expect(text).toContain('.markdown-main-panel');
-    // Block elements
-    expect(text).toContain('model-response p');
-    expect(text).toContain('message-content li');
-    expect(text).not.toContain('pre code');
   });
 });

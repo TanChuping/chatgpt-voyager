@@ -292,6 +292,11 @@ const createStyles = () => {
       justify-content: center;
     }
     
+    .gv-mermaid-toggle > :is(.buttons, .copy-button) {
+      position: static !important;
+      margin-top: 0 !important;
+    }
+
     .gv-mermaid-modal-toolbar button:hover {
       background: rgba(255, 255, 255, 0.3);
       transform: scale(1.1);
@@ -330,12 +335,8 @@ const createStyles = () => {
  * Fullscreen viewer state
  */
 let currentModal: HTMLElement | null = null;
-let scale = 1;
-let translateX = 0;
-let translateY = 0;
-let isDragging = false;
-let startX = 0;
-let startY = 0;
+let disposeCurrentModal: (() => void) | null = null;
+const nativeToolbarMarkers = new WeakMap<HTMLElement, { node: Element; marker: Comment }>();
 
 /**
  * Open fullscreen viewer for SVG
@@ -344,9 +345,14 @@ const openFullscreen = (svgHtml: string) => {
   if (currentModal) return;
 
   // Reset state
-  scale = 1;
-  translateX = 0;
-  translateY = 0;
+  let scale = 1;
+  let translateX = 0;
+  let translateY = 0;
+  let isDragging = false;
+  let startX = 0;
+  let startY = 0;
+  const controller = new AbortController();
+  const { signal } = controller;
 
   // Create modal
   const modal = document.createElement('div');
@@ -424,12 +430,20 @@ const openFullscreen = (svgHtml: string) => {
     applyTransform();
   };
 
+  let closeTimer: number | undefined;
+  const dispose = () => {
+    controller.abort();
+    window.clearTimeout(closeTimer);
+    modal.remove();
+    currentModal = null;
+    disposeCurrentModal = null;
+  };
+  disposeCurrentModal = dispose;
   const closeModal = () => {
+    if (signal.aborted) return;
+    controller.abort();
     modal.classList.remove('visible');
-    setTimeout(() => {
-      modal.remove();
-      currentModal = null;
-    }, 300);
+    closeTimer = window.setTimeout(dispose, 300);
   };
 
   // Event listeners
@@ -447,10 +461,9 @@ const openFullscreen = (svgHtml: string) => {
   const handleKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       closeModal();
-      document.removeEventListener('keydown', handleKeyDown);
     }
   };
-  document.addEventListener('keydown', handleKeyDown);
+  document.addEventListener('keydown', handleKeyDown, { signal });
 
   // Mouse wheel zoom
   modal.addEventListener(
@@ -480,12 +493,12 @@ const openFullscreen = (svgHtml: string) => {
     translateX = e.clientX - startX;
     translateY = e.clientY - startY;
     applyTransform();
-  });
+  }, { signal });
 
   document.addEventListener('mouseup', () => {
     isDragging = false;
     content.classList.remove('dragging');
-  });
+  }, { signal });
 
   // Auto-fit SVG to viewport
   const svgElement = content.querySelector('svg');
@@ -507,7 +520,7 @@ const openFullscreen = (svgHtml: string) => {
 
   // Show modal with animation
   requestAnimationFrame(() => {
-    modal.classList.add('visible');
+    if (!signal.aborted) modal.classList.add('visible');
   });
 };
 
@@ -592,6 +605,7 @@ const renderMermaid = async (
     // First, try to render to validate the code
     const uniqueId = `mermaid-${Math.random().toString(36).substr(2, 9)}`;
     let svg: string;
+    let errorDetail: string | null = null;
 
     try {
       // v9.x render returns string directly, v10.x returns {svg: string}
@@ -601,25 +615,19 @@ const renderMermaid = async (
     } catch (renderError) {
       // Mermaid failed - likely incomplete or invalid syntax
 
-      // Clean up any error SVGs mermaid may have created
-      const errorSvg = document.getElementById(uniqueId);
-      if (errorSvg) errorSvg.remove();
-
-      // Also clean up any floating error containers mermaid creates
-      document.querySelectorAll('[id^="d"]').forEach((el) => {
-        if (el.textContent?.includes('Syntax error') || el.querySelector('.error-icon')) {
-          el.remove();
-        }
-      });
+      // Only remove the measurement elements allocated for this render.
+      document.getElementById(uniqueId)?.remove();
+      document.getElementById(`d${uniqueId}`)?.remove();
+      if (!isActiveGeneration(generation) || !mermaidEnabled) return;
 
       // Create a friendly error message
       const errorMsg = renderError instanceof Error ? renderError.message : 'Unknown error';
-      const shortError = errorMsg.length > 100 ? errorMsg.substring(0, 100) + '...' : errorMsg;
+      errorDetail = errorMsg.length > 100 ? errorMsg.substring(0, 100) + '...' : errorMsg;
       svg = `
                 <div style="padding: 24px; text-align: center; color: var(--gpt-on-surface-variant, #666);">
                     <div style="font-size: 32px; margin-bottom: 12px;">!</div>
                     <div style="font-weight: 500; margin-bottom: 8px;">Mermaid Syntax Error</div>
-                    <div style="font-size: 12px; opacity: 0.7; font-family: monospace; max-width: 400px; margin: 0 auto; word-break: break-word;">${shortError}</div>
+                    <div style="font-size: 12px; opacity: 0.7; font-family: monospace; max-width: 400px; margin: 0 auto; word-break: break-word;" data-gv-mermaid-error></div>
                     <div style="margin-top: 12px; font-size: 13px;">Click <b>"&lt;/&gt; Code"</b> to view source</div>
                 </div>
             `;
@@ -640,17 +648,11 @@ const renderMermaid = async (
       // Try to find and move the native copy button to our toolbar
       // This prevents overlap/covering issues and keeps the UI clean
       // We look for .buttons container (newer ChatGPT) or .copy-button class
-      const parentElement = wrapper?.parentElement || codeBlockHost.parentElement;
-      const nativeCopyBtn =
-        parentElement?.querySelector('.buttons') || parentElement?.querySelector('.copy-button');
-
-      // Only move if it looks like the right button (close to the code block)
+      const nativeCopyBtn = codeBlockHost.querySelector('.buttons, .copy-button');
       if (nativeCopyBtn) {
-        // Reset positioning that might conflict
-        (nativeCopyBtn as HTMLElement).style.position = 'static';
-        (nativeCopyBtn as HTMLElement).style.top = 'auto';
-        (nativeCopyBtn as HTMLElement).style.right = 'auto';
-        (nativeCopyBtn as HTMLElement).style.marginTop = '0';
+        const marker = document.createComment('native copy toolbar');
+        nativeCopyBtn.before(marker);
+        nativeToolbarMarkers.set(wrapper, { node: nativeCopyBtn, marker });
         toggleContainer.appendChild(nativeCopyBtn);
       }
 
@@ -708,6 +710,10 @@ const renderMermaid = async (
 
     // Insert the successfully rendered SVG
     diagramContainer.innerHTML = svg;
+    if (errorDetail !== null) {
+      const detail = diagramContainer.querySelector('[data-gv-mermaid-error]');
+      if (detail) detail.textContent = errorDetail;
+    }
 
     codeBlock.dataset.mermaidCode = normalizedCode;
     codeBlock.dataset.mermaidProcessing = 'false';
@@ -885,8 +891,7 @@ function stopRendering(): void {
 }
 
 function removeMermaidDom(): void {
-  currentModal?.remove();
-  currentModal = null;
+  disposeCurrentModal?.();
   document.getElementById('gv-mermaid-styles')?.remove();
   document
     .querySelectorAll<HTMLElement>('[data-mermaid-processing], [data-mermaid-code]')
@@ -895,6 +900,10 @@ function removeMermaidDom(): void {
       delete element.dataset.mermaidCode;
     });
   document.querySelectorAll<HTMLElement>('.gv-mermaid-wrapper').forEach((wrapper) => {
+    const toolbar = nativeToolbarMarkers.get(wrapper);
+    if (toolbar && wrapper.contains(toolbar.node) && wrapper.contains(toolbar.marker)) {
+      toolbar.marker.replaceWith(toolbar.node);
+    }
     const host = wrapper.querySelector<HTMLElement>(
       `code-block, .code-block, pre, ${APP_SHELL_CODE_BLOCK_SELECTOR}`,
     );

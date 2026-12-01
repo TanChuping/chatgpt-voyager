@@ -659,8 +659,11 @@ describe('FormulaCopyService', () => {
         fragmentOf('just some prose with (a, b) and [1, 2]'),
       );
 
+      const append = vi.spyOn(document.body, 'appendChild');
       (service as unknown as { handleCopy: (e: ClipboardEvent) => void }).handleCopy(event);
 
+      expect(append).not.toHaveBeenCalled();
+      append.mockRestore();
       expect(preventDefault).not.toHaveBeenCalled();
       expect(stopImmediatePropagation).not.toHaveBeenCalled();
       expect(setData).not.toHaveBeenCalled();

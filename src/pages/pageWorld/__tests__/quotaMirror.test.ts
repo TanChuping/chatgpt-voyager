@@ -188,4 +188,42 @@ describe('passive quota mirror', () => {
       mirror.destroy();
     }
   });
+
+  it('does not inspect request URLs or account headers while disabled', () => {
+    const mirror = createQuotaMirror();
+    try {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: location.origin, data: { __gvType: 'gv-quota-feature', enabled: false },
+      }));
+      const readUrl = vi.fn(() => '/backend-api/wham/usage');
+      const readHeaders = vi.fn(() => ({ 'ChatGPT-Account-Id': 'A' }));
+      const request = Object.defineProperty({}, 'url', { get: readUrl }) as Request;
+      const init = Object.defineProperty({}, 'headers', { get: readHeaders });
+      expect(mirror.beforeFetch(request, init)).toBeNull();
+      expect(readUrl).not.toHaveBeenCalled();
+      expect(readHeaders).not.toHaveBeenCalled();
+    } finally { mirror.destroy(); }
+  });
+
+  it('restarts without replaying a disabled-era snapshot or accepting pre-disable requests', async () => {
+    const post = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    const mirror = createQuotaMirror();
+    const signal = (data: unknown) => window.dispatchEvent(new MessageEvent('message', { origin: location.origin, data }));
+    try {
+      mirror.afterFetch(mirror.beforeFetch('/backend-api/wham/usage'), new Response(JSON.stringify(payload(20))));
+      await vi.waitFor(() => expect(post).toHaveBeenCalled());
+      const pending = mirror.beforeFetch('/backend-api/wham/usage');
+      signal({ __gvType: 'gv-quota-feature', enabled: false });
+      signal({ __gvType: 'gv-quota-feature', enabled: true });
+      post.mockClear();
+      signal({ __gvType: 'gv-quota-subscribe' });
+      expect(post.mock.calls.at(-1)?.[0]).toMatchObject({ snapshot: null, failed: false });
+      post.mockClear();
+      mirror.afterFetch(pending, new Response(JSON.stringify(payload(10))));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(post).not.toHaveBeenCalled();
+      mirror.afterFetch(mirror.beforeFetch('/backend-api/wham/usage'), new Response(JSON.stringify(payload(50))));
+      await vi.waitFor(() => expect(post.mock.calls.at(-1)?.[0]).toMatchObject({ snapshot: { windows: [{ remaining: 50 }] } }));
+    } finally { mirror.destroy(); }
+  });
 });

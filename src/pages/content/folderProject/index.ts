@@ -11,6 +11,7 @@ import { getTranslationSync, getTranslationSyncUnsafe } from '@/utils/i18n';
 
 import { findChatInput } from '../chatInput/index';
 import { extractChatGptConversationIdFromUrl } from '../chatgptDom';
+import { currentFolderPage, visibleOnFolderPage } from '../folder/activePage';
 import { getFolderColor, isDarkMode } from '../folder/folderColors';
 import type { FolderManager } from '../folder/manager';
 import {
@@ -19,11 +20,7 @@ import {
   type PlainTextBeforeSendDetail,
 } from '../shared/plainTextInputBridge';
 import { setInputText } from '../utils/inputHelper';
-import {
-  buildInstructionBlock,
-  hasInstructionBlock,
-  stripInstructionBlock,
-} from './instructionBlock';
+import { buildInstructionBlock } from './instructionBlock';
 
 // ============================================================================
 // Module state (per-tab, reset on navigation)
@@ -40,6 +37,7 @@ let urlWatcherInterval: ReturnType<typeof setInterval> | null = null;
 let urlWatcherCheckFn: (() => void) | null = null;
 let ctrlEnterSendEnabled = false;
 let pendingSend = false;
+let preparedInstructions: { input: HTMLElement; prefix: string } | null = null;
 let pendingSendResetTimer: ReturnType<typeof setTimeout> | null = null;
 let sendClickListener: ((e: Event) => void) | null = null;
 let sendKeydownListener: ((e: KeyboardEvent) => void) | null = null;
@@ -133,8 +131,10 @@ export function waitForElement(
       resolve(null);
       return;
     }
-    const existing = document.querySelector<HTMLElement>(selector);
-    if (existing && existing.getBoundingClientRect().height > 0) {
+    const findVisible = () => Array.from(currentFolderPage().querySelectorAll<HTMLElement>(selector))
+      .find(el => el.getBoundingClientRect().height > 0 && visibleOnFolderPage(el));
+    const existing = findVisible();
+    if (existing) {
       resolve(existing);
       return;
     }
@@ -144,8 +144,8 @@ export function waitForElement(
         resolve(null);
         return;
       }
-      const el = document.querySelector<HTMLElement>(selector);
-      if (el && el.getBoundingClientRect().height > 0) {
+      const el = findVisible();
+      if (el) {
         resolve(el);
         return;
       }
@@ -178,21 +178,24 @@ function clearPendingSendState(): void {
 }
 
 function clearPreparedInstructions(): void {
-  const input = findChatInput();
-  if (!input) return;
-
-  const currentText = readInputText(input);
-  if (!hasInstructionBlock(currentText)) return;
-
-  setInputText(input, stripInstructionBlock(currentText));
+  const prepared = preparedInstructions;
+  preparedInstructions = null;
+  if (!prepared || !prepared.input.isConnected) return;
+  const { input, prefix } = prepared;
+  const current = readInputText(input);
+  const variants = [prefix, prefix.replace(/\n/g, '\n\n')];
+  const matched = variants.find(candidate => current.startsWith(candidate));
+  if (matched) setInputText(input, current.slice(matched.length));
 }
 
-function prepareInputForSend(input: HTMLElement | null): void {
-  if (!input || !selectedFolderInstructions || !selectedFolderName) return;
-
-  const currentText = stripInstructionBlock(readInputText(input));
-  const combined = `${buildInstructionBlock(selectedFolderName, selectedFolderInstructions)}${currentText}`;
-  setInputText(input, combined);
+function prepareInputForSend(input: HTMLElement): void {
+  if (!selectedFolderInstructions || !selectedFolderName) return;
+  const prefix = buildInstructionBlock(selectedFolderName, selectedFolderInstructions);
+  if (preparedInstructions?.input === input && preparedInstructions.prefix === prefix &&
+      readInputText(input).startsWith(prefix)) return;
+  clearPreparedInstructions();
+  preparedInstructions = { input, prefix };
+  setInputText(input, prefix + readInputText(input));
 }
 
 function schedulePendingSendReset(): void {
@@ -210,6 +213,12 @@ function schedulePendingSendReset(): void {
 }
 
 function markPendingSend(input: HTMLElement | null): void {
+  if (!input || !isNewChatPath(window.location.pathname) || !visibleOnFolderPage(input) || !input.matches(
+    '#prompt-textarea, [data-gv-plain-text-input="true"], form[data-type="unified-composer"] textarea, ' +
+    'form[data-type="unified-composer"] [contenteditable], [data-testid="composer"] textarea, ' +
+    '[data-testid="composer"] [contenteditable], rich-textarea [contenteditable], ' +
+    'form [role="textbox"][contenteditable="true"]',
+  )) return;
   prepareInputForSend(input);
   pendingSend = true;
   schedulePendingSendReset();
@@ -245,8 +254,13 @@ function setupSendDetection(): void {
     if (!selectedFolderId) return;
     const target = e.target as HTMLElement;
     if (target.closest(PLAIN_TEXT_NATIVE_SEND_SELECTOR)) return;
-    if (target.closest(SEND_BUTTON_SELECTOR)) {
-      markPendingSend(findChatInput());
+    const button = target.closest(SEND_BUTTON_SELECTOR);
+    if (button) {
+      const composer = button.closest('[data-testid="composer"], form[data-type="unified-composer"]');
+      const input = composer?.querySelector<HTMLElement>(
+        '#prompt-textarea, textarea, [contenteditable="true"], [contenteditable="plaintext-only"]',
+      ) ?? findChatInput();
+      markPendingSend(input);
     }
   };
 
@@ -538,50 +552,24 @@ function removePicker(): void {
 async function injectPicker(manager: FolderManager, generation: number): Promise<void> {
   if (!isActiveActivation(generation) || pickerContainer) return;
 
-  // Target the model-picker-container inside trailing-actions-wrapper (right side)
-  const modelPicker = await waitForElement('.model-picker-container', 5000, () =>
-    isActiveActivation(generation),
+  const target = await waitForElement(
+    '.model-picker-container, rich-textarea, form [role="textbox"][contenteditable="true"], ' +
+    'form[data-type="unified-composer"] textarea, [data-testid="composer"] textarea',
+    8000, () => isActiveActivation(generation) && isNewChatPath(window.location.pathname),
   );
+  if (!target || !isActiveActivation(generation) || !isNewChatPath(window.location.pathname)) return;
+  if (!visibleOnFolderPage(target) || currentFolderPage().querySelector('.gv-fp-picker-container')) return;
+  const root = currentFolderPage();
+  const modelPicker = Array.from(root.querySelectorAll<HTMLElement>('.model-picker-container'))
+    .find(visibleOnFolderPage);
+  const anchor = modelPicker ?? target.closest('form') ?? target;
+  if (!anchor.parentElement) return;
+  const { element, cleanup, chip } = buildFolderPicker(manager, generation);
+  anchor.before(element);
+  pickerContainer = element;
+  pickerCleanup = cleanup;
+  void applyPendingFolderSelection(manager, chip, generation);
 
-  // Guard: if the feature stopped or navigation changed while waiting, abort.
-  if (!isActiveActivation(generation) || !isNewChatPath(window.location.pathname)) return;
-  // Guard: don't inject twice
-  if (document.querySelector('.gv-fp-picker-container')) return;
-
-  if (modelPicker?.parentElement) {
-    const { element, cleanup, chip } = buildFolderPicker(manager, generation);
-    if (!isActiveActivation(generation)) {
-      cleanup();
-      return;
-    }
-    // Insert before the model picker in trailing-actions-wrapper
-    modelPicker.parentElement.insertBefore(element, modelPicker);
-    pickerContainer = element;
-    pickerCleanup = cleanup;
-    void applyPendingFolderSelection(manager, chip, generation);
-    return;
-  }
-
-  // Fallback: insert before rich-textarea (original behavior)
-  const richTextarea = await waitForElement('rich-textarea', 3000, () =>
-    isActiveActivation(generation),
-  );
-  if (!richTextarea) return;
-  if (!isActiveActivation(generation) || !isNewChatPath(window.location.pathname)) return;
-  if (document.querySelector('.gv-fp-picker-container')) return;
-
-  const parent = richTextarea.parentElement;
-  if (parent) {
-    const { element, cleanup, chip } = buildFolderPicker(manager, generation);
-    if (!isActiveActivation(generation)) {
-      cleanup();
-      return;
-    }
-    parent.insertBefore(element, richTextarea);
-    pickerContainer = element;
-    pickerCleanup = cleanup;
-    void applyPendingFolderSelection(manager, chip, generation);
-  }
 }
 
 // ============================================================================
@@ -639,7 +627,11 @@ function handleNavigation(
     removePicker();
     void injectPicker(manager, generation);
   } else {
-    // Left the new-chat page -> hide picker.
+    // A folder selected for a new conversation must not leak into another chat.
+    selectedFolderId = null;
+    selectedFolderName = null;
+    selectedFolderInstructions = null;
+    clearPreparedInstructions();
     clearPendingSendState();
     removePicker();
   }
@@ -675,6 +667,7 @@ function startURLWatcher(manager: FolderManager, generation: number): void {
     const prevPath = new URL(lastHref).pathname;
     const newPath = new URL(current).pathname;
     lastHref = current;
+    if (prevPath === newPath) return;
     handleNavigation(manager, prevPath, newPath, generation);
   };
 

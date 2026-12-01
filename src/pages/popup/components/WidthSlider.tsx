@@ -16,6 +16,7 @@ interface WidthSliderProps {
   onChangeComplete?: (value: number) => void;
   /** When provided, renders a toggle switch in the title row */
   enabled?: boolean;
+  commitChangesOnly?: boolean;
   /** Callback when the toggle is flipped */
   onToggle?: (enabled: boolean) => void;
 }
@@ -36,6 +37,7 @@ export default function WidthSlider({
   valueFormatter,
   onChange,
   onChangeComplete,
+  commitChangesOnly,
   enabled,
   onToggle,
 }: WidthSliderProps) {
@@ -72,6 +74,7 @@ export default function WidthSlider({
               value={value}
               onValueChange={onChange}
               onValueCommit={onChangeComplete}
+              commitChangesOnly={commitChangesOnly}
             />
             <div className="gv-scale" aria-hidden="true">
               <span>{narrowLabel}</span>

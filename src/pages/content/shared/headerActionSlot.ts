@@ -69,17 +69,19 @@ const HEADER_ACTIONS_SELECTOR = '#conversation-header-actions, [data-app-shell-h
  * whole app-shell title bar (2026-09 — its right slot is re-rendered, not
  * patched, when the conversation changes).
  */
+function currentHeaderCandidates(selector: string): HTMLElement[] {
+  const elements = Array.from(document.querySelectorAll<HTMLElement>(selector));
+  const inside = elements.filter(el => el.closest('[data-app-shell-active-page]')?.getAttribute('data-app-shell-active-page') === 'true');
+  // Some releases place a single shared title bar outside all retained pages.
+  return inside.length ? inside : elements.filter(el => !el.closest('[data-app-shell-active-page]'));
+}
+
 export function findHeaderActionsRoot(): HTMLElement | null {
-  return (
-    document.getElementById('conversation-header-actions') ??
-    document.querySelector<HTMLElement>('header[data-app-shell-titlebar]')
-  );
+  return currentHeaderCandidates('#conversation-header-actions, header[data-app-shell-titlebar], header#page-header')[0] ?? null;
 }
 
 export function findActivePageHeader(): HTMLElement | null {
-  const candidates = Array.from(
-    document.querySelectorAll<HTMLElement>(PAGE_HEADER_SELECTOR),
-  ).filter(isUsablePageHeader);
+  const candidates = currentHeaderCandidates(PAGE_HEADER_SELECTOR).filter(isUsablePageHeader);
   return (
     candidates
       .map((header, index) => {
@@ -308,7 +310,7 @@ function findAppShellHeaderLeftSlot(titlebar: HTMLElement): HeaderActionSlot {
  * would stack us underneath it.
  */
 export function findShareButtonSlot(): HeaderActionSlot | null {
-  const share = document.querySelector<HTMLElement>('[data-testid="share-chat-button"]');
+  const share = currentHeaderCandidates('[data-testid="share-chat-button"]')[0];
   if (!share || !share.parentElement) return null;
   const horizontal = findHorizontalRowAncestor(share);
   if (horizontal) {

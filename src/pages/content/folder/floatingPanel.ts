@@ -1,6 +1,6 @@
 import { getTranslationSyncUnsafe } from '@/utils/i18n';
 
-import { sortConversationsByPriority } from './conversationSort';
+import { sortConversationsByPriority, visibleConversationRows } from './conversationSort';
 import { FOLDER_COLORS, getFolderColor, isDarkMode } from './folderColors';
 import type { ConversationReference, Folder, FolderData } from './types';
 
@@ -192,7 +192,7 @@ function sortFolders(folders: Folder[]): Folder[] {
 }
 
 function getFolderChildren(data: FolderData, parentId: string | null): Folder[] {
-  return sortFolders(data.folders.filter((folder) => folder.parentId === parentId));
+  return sortFolders(data.folders.filter((folder) => (folder.parentId ?? null) === parentId));
 }
 
 function getFolderDepth(data: FolderData, folderId: string): number {
@@ -546,7 +546,7 @@ function renderFolderNode(folder: Folder, context: RenderContext, depth: number)
     nameWrap.appendChild(name);
   }
 
-  const childConversations = context.data.folderContents[folder.id] ?? [];
+  const childConversations = visibleConversationRows(context.data.folderContents[folder.id] ?? []);
   const childFolders = getFolderChildren(context.data, folder.id);
   const count = childConversations.length + childFolders.length;
 

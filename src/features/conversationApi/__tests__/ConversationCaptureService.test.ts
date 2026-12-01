@@ -1,9 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   ConversationCaptureService,
   __resetConversationCaptureServiceForTests,
-  getConversationCaptureService,
 } from '../ConversationCaptureService';
 import type { ApiConversation } from '../types';
 
@@ -101,29 +100,6 @@ describe('ConversationCaptureService', () => {
     expect(cb.mock.calls[1][0]).toBe('conv-2');
   });
 
-  it('install() bridges from page-world postMessage to ingest()', async () => {
-    const svc = new ConversationCaptureService();
-    svc.install();
-    // Drive the listener directly via a synthetic MessageEvent — JSDOM's
-    // window.postMessage is async + same-origin semantics get awkward, and
-    // the actual cross-world bridge is exercised in real Chrome anyway.
-    // What we DO want to test: the handler correctly unwraps our payload
-    // shape, filters by __gvType, and feeds ingest().
-    const evt = new MessageEvent('message', {
-      // Intentionally NOT setting `source` — production code shouldn't
-      // depend on it (MV3 isolated world sees the page-world window as
-      // `e.source`, not its own).
-      origin: window.location.origin,
-      data: {
-        __gvType: 'gv-conv-captured',
-        payload: { convId: 'conv-evt', data: makeApi('conv-evt') },
-      },
-    });
-    window.dispatchEvent(evt);
-    expect(svc.getLatest('conv-evt')?.id).toBe('conv-evt');
-    svc.uninstall();
-  });
-
   it('install() ignores messages with the wrong magic type', () => {
     const svc = new ConversationCaptureService();
     svc.install();
@@ -135,12 +111,6 @@ describe('ConversationCaptureService', () => {
     );
     expect(svc.getLatest('nope')).toBeNull();
     svc.uninstall();
-  });
-
-  it('returns same singleton across getConversationCaptureService() calls', () => {
-    const a = getConversationCaptureService();
-    const b = getConversationCaptureService();
-    expect(a).toBe(b);
   });
 
   it('rejects malformed payloads', () => {
@@ -190,5 +160,95 @@ describe('ConversationCaptureService', () => {
     svc.ingest('conv-1', makeApiWithMessages('conv-1', 20, 20));
     expect(svc.getLatest('conv-1')?.messages).toHaveLength(20);
     expect(svc.getLatest('conv-1')?.updateTime).toBe(20);
+  });
+});
+
+it('releases an overlay from the previous branch when a complete mapping forks at the same timestamp', () => {
+  const svc = new ConversationCaptureService();
+  const first = makeApiWithMessages('conv', 4);
+  svc.ingest('conv', first);
+  const old = svc.getLatest('conv')!;
+  svc.updateLatest('conv', {...old, messages: [...old.messages, {...old.messages[0], messageId: 'continued'}]});
+  const branch = makeApiWithMessages('conv', 4);
+  const oldId = branch.current_node;
+  branch.mapping.alternative = {
+    ...branch.mapping[oldId],
+    id: 'alternative',
+    message: {...branch.mapping[oldId].message!, id: 'alternative'},
+  };
+  branch.mapping[branch.mapping[oldId].parent!].children.push('alternative');
+  branch.current_node = 'alternative';
+  svc.ingest('conv', branch);
+  expect(svc.getLatest('conv')!.messages.map(message => message.messageId)).toEqual([
+    ...old.messages.slice(0, -1).map(message => message.messageId), 'alternative'
+  ]);
+});
+
+it('releases old tab-only raw, paged and reconciled captures together while retaining the current route', () => {
+  const svc = new ConversationCaptureService();
+  const currentId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  history.replaceState(null, '', '/c/' + currentId);
+  try {
+    svc.ingest(currentId, makeApi(currentId));
+    for (let i=0; i<32; i++) {
+      const id = 'other-' + i;
+      const api = makeApi(id);
+      svc.ingest(id, {messages:[api.mapping[api.current_node].message], page_info:{has_previous_page:false}});
+      svc.updateLatest(id, svc.getLatest(id)!);
+    }
+    expect(svc.getLatest(currentId)?.id).toBe(currentId);
+    expect(svc.getLatest('other-0')).toBeNull();
+    expect(svc.getEntry('other-0')).toBeNull();
+    expect(svc.hasPagedCapture('other-0')).toBe(false);
+    expect(svc.getLatest('other-31')).not.toBeNull();
+  } finally { history.replaceState(null, '', '/'); }
+});
+
+describe('capture bridge and cold-start storage', () => {
+  const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  const key = 'gv-cap-' + id;
+  let service: ConversationCaptureService;
+
+  function payload(text: string, capturedAt: number) {
+    const data = makeApi(id);
+    data.mapping[data.current_node].message!.content.parts = [text];
+    return {
+      convId: id, source: 'fetch', capturedAt,
+      data,
+    };
+  }
+  function receive(value: unknown) {
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: location.origin, data: { __gvType: 'gv-conv-captured', payload: value },
+    }));
+  }
+
+  beforeEach(() => { sessionStorage.clear(); service = new ConversationCaptureService(); service.install(); });
+  afterEach(() => { service.uninstall(); sessionStorage.clear(); });
+
+  it('consumes only the exact cold-start copy after its live delivery is ingested', () => {
+    const value = payload('live', 100);
+    sessionStorage.setItem(key, JSON.stringify(value));
+    sessionStorage.setItem('gv-temp-chat-handoff', 'unrelated handoff');
+    receive(value);
+    expect(service.getLatest(id)?.messages[0].text).toBe('live');
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(sessionStorage.getItem('gv-temp-chat-handoff')).toBe('unrelated handoff');
+  });
+
+  it('retains a newer slot when an earlier delivered snapshot is being consumed', () => {
+    const later = JSON.stringify(payload('later', 200));
+    sessionStorage.setItem(key, later);
+    receive(payload('earlier', 100));
+    expect(sessionStorage.getItem(key)).toBe(later);
+  });
+
+  it('still replays unconsumed captures on the next install with the existing key and shape', () => {
+    service.uninstall();
+    sessionStorage.setItem(key, JSON.stringify(payload('cold', 100)));
+    service = new ConversationCaptureService();
+    service.install();
+    expect(service.getLatest(id)?.messages[0].text).toBe('cold');
+    expect(sessionStorage.getItem(key)).toBeNull();
   });
 });

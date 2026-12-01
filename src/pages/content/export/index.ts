@@ -1,4 +1,5 @@
 // Static imports to avoid CSP issues with dynamic imports in content scripts
+import { readHostStars } from '../timeline/hostStars';
 import { StorageKeys } from '@/core/types/common';
 import { isSafari } from '@/core/utils/browser';
 import {
@@ -41,7 +42,6 @@ import {
 } from '../chatgptDom';
 import {
   TIMELINE_STARS_PREFIX,
-  getTimelinePrivateItemSync,
   hydrateTimelinePrivateItem,
 } from '../timeline/timelinePrivateStorage';
 import { filterOutDeepResearchImmersiveNodes, resolveConversationRoot } from './conversationDom';
@@ -365,19 +365,7 @@ function getStarredStorageKeys(): string[] {
 }
 
 function readStarredSet(): Set<string> {
-  try {
-    for (const key of getStarredStorageKeys()) {
-      const raw = getTimelinePrivateItemSync(key);
-      if (!raw) continue;
-      const arr = JSON.parse(raw);
-      if (!Array.isArray(arr)) continue;
-      return new Set(arr.map((x: unknown) => String(x)));
-    }
-
-    return new Set();
-  } catch {
-    return new Set();
-  }
+  return readHostStars(getStarredStorageKeys());
 }
 
 function extractAssistantText(el: HTMLElement): string {
@@ -1936,6 +1924,9 @@ function setupConversationMenuExportObserver({
 
   const observer = new MutationObserver((mutations) => {
     for (const mutation of mutations) {
+      if (mutation.type === 'attributes' && mutation.target instanceof HTMLElement && mutation.target.dataset.appShellActivePage === 'true') {
+        responseActionAddedNodeHandler?.(mutation.target);
+      }
       mutation.addedNodes.forEach((node) => {
         if (!(node instanceof HTMLElement)) return;
         responseActionAddedNodeHandler?.(node);
@@ -1951,7 +1942,7 @@ function setupConversationMenuExportObserver({
     }
   });
 
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['data-app-shell-active-page'] });
   conversationMenuObserver = observer;
 
   const existingPanels = document.querySelectorAll<HTMLElement>(CONVERSATION_MENU_SELECTOR);

@@ -32,4 +32,11 @@ describe('instructionBlock', () => {
     expect(normalizeInstructionBlockText(quillText)).toContain('[System Instructions]');
     expect(hasInstructionBlock(quillText)).toBe(true);
   });
+  it('strips only a generated leading block and leaves the original body bytes intact', () => {
+    const draft = 'alpha\n\n[System Instructions]my sample[/System Instructions]\n\nend';
+    const prefix = buildInstructionBlock('Study', 'Only this project.');
+    expect(stripInstructionBlock(draft)).toBe(draft);
+    expect(stripInstructionBlock(prefix + draft)).toBe(draft);
+    expect(stripInstructionBlock(prefix.replace(/\n/g, '\n\n') + draft)).toBe(draft);
+  });
 });

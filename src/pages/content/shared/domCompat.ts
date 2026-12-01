@@ -21,6 +21,8 @@
  * a no-op there.
  */
 
+import { findActivePageScope } from './activePage';
+
 export const CONVERSATION_ROW_KEY_ATTR = 'data-sidebar-chatgpt-conversation-key';
 export const CONVERSATION_ROW_SELECTOR = `[${CONVERSATION_ROW_KEY_ATTR}^="chatgpt:conversation:"]`;
 export const SHIM_LINK_ATTR = 'data-gv-conv-link';
@@ -201,11 +203,21 @@ const STOP_LABEL_RE =
  * inline "edit message" editor is never mistaken for it.
  */
 function syncComposer(): void {
-  for (const editor of Array.from(document.querySelectorAll(COMPOSER_EDITOR_SELECTOR))) {
+  const scope = findActivePageScope();
+  const previous = document.getElementById('prompt-textarea');
+  if (previous?.hasAttribute('data-gv-compat-editor-id') && !scope?.contains(previous)) {
+    previous.removeAttribute('id');
+    previous.removeAttribute('data-gv-compat-editor-id');
+  }
+  if (!scope) return;
+  for (const editor of Array.from(scope.querySelectorAll(COMPOSER_EDITOR_SELECTOR))) {
     const form = editor.closest('form');
     if (!form?.querySelector('[data-composer-navigation-target]')) continue;
     setAttr(form, 'data-type', 'unified-composer');
-    if (!document.getElementById('prompt-textarea')) editor.id = 'prompt-textarea';
+    if (!editor.id && !document.getElementById('prompt-textarea')) {
+      editor.id = 'prompt-textarea';
+      editor.setAttribute('data-gv-compat-editor-id', '');
+    }
     const submit = form.querySelector('button[type="submit"]');
     for (const button of Array.from(form.querySelectorAll('button'))) {
       const label = (button.getAttribute('aria-label') ?? '').trim();
@@ -295,6 +307,7 @@ export function startChatGptDomCompat(): () => void {
     attributes: true,
     attributeFilter: [
       'aria-label',
+      'data-app-shell-active-page',
       CONVERSATION_ROW_KEY_ATTR,
       'data-chatgpt-search-message-ids',
       SELECTION_MESSAGE_ATTR,

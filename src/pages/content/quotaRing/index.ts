@@ -103,7 +103,16 @@ export function startQuotaRing(): () => void {
   let nativeRail: Element | null = null;
   let nativeButton: Element | null = null;
   let nativeDescription: string | null = null;
-  const replacedNative = new Set<Element>();
+  let nativeReady = false;
+  let replacedNative: Element | null = null;
+  const updateNativeReplacement = () => {
+    const hasRailWidget = [...widgets].some(widget => !widget.form && widget.anchor.isConnected && widget.button.isConnected);
+    const next = nativeReady && hasRailWidget ? nativeButton : null;
+    if (replacedNative === next) return;
+    replacedNative?.classList.remove('gv-quota-native-replaced');
+    next?.classList.add('gv-quota-native-replaced');
+    replacedNative = next;
+  };
   const style = document.createElement('style');
   style.id = STYLE_ID;
   style.textContent = CSS;
@@ -328,8 +337,10 @@ export function startQuotaRing(): () => void {
     const button = nativeRail?.querySelector(NATIVE_QUOTA_SELECTOR) ?? null;
     const description = button?.getAttribute('aria-description') ?? null;
     if (button === nativeButton && description === nativeDescription) return;
+    nativeReady = false;
     nativeButton = button;
     nativeDescription = description;
+    updateNativeReplacement();
     if (button) window.postMessage({ __gvType: 'gv-quota-native' }, location.origin);
   };
   const nativeObserver = new MutationObserver((mutations) => {
@@ -388,6 +399,7 @@ export function startQuotaRing(): () => void {
       nativeRail = rail ?? null;
       nativeButton = null;
       nativeDescription = null;
+      nativeReady = false;
       if (nativeRail)
         nativeObserver.observe(nativeRail, {
           subtree: true,
@@ -398,6 +410,7 @@ export function startQuotaRing(): () => void {
     }
     clearTimer(nativeTimer);
     readNative();
+    updateNativeReplacement();
   };
   const scheduleMount = () => {
     if (!stopped && mountTimer === null) mountTimer = window.setTimeout(mount, 80);
@@ -448,16 +461,9 @@ export function startQuotaRing(): () => void {
     )
       return;
     state = next;
-    if (typeof event.data.nativeReady === 'boolean' && nativeButton) {
-      const replace =
-        event.data.nativeReady && [...widgets].some((w) => w.form === null && w.button.isConnected);
-      nativeButton.classList.toggle('gv-quota-native-replaced', replace);
-      if (replace) replacedNative.add(nativeButton);
-    }
-    if (!state.snapshot) {
-      replacedNative.forEach((button) => button.classList.remove('gv-quota-native-replaced'));
-      replacedNative.clear();
-    }
+    if (!state.snapshot) nativeReady = false;
+    else if (typeof event.data.nativeReady === 'boolean') nativeReady = event.data.nativeReady;
+    updateNativeReplacement();
     widgets.forEach(updateWidget);
     if (active) {
       renderPanel();
@@ -511,8 +517,8 @@ export function startQuotaRing(): () => void {
     clearTimer(mountTimer);
     clearTimer(nativeTimer);
     nativeObserver.disconnect();
-    replacedNative.forEach((button) => button.classList.remove('gv-quota-native-replaced'));
-    replacedNative.clear();
+    nativeReady = false;
+    updateNativeReplacement();
     observer.disconnect();
     window.removeEventListener('message', message);
     window.removeEventListener('keydown', key);

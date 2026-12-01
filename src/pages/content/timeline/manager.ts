@@ -1,4 +1,4 @@
-import { LOCAL_TRANSFER_STAR_REVISION } from '@/features/localTransfer/starRevision';
+import { readHostStars } from './hostStars';
 import {
   type AccountScope,
   accountIsolationService,
@@ -51,6 +51,7 @@ import {
   getLegacyTimelineCollapsedStorageKey,
   getLegacyTimelineLevelsStorageKey,
 } from './hierarchyTypes';
+import { type HierarchyEdit, editHierarchyField, isRecord } from './hierarchyEdit';
 import { findMatchingStarredMessages } from './starredLookup';
 import type { StarredMessage, StarredMessagesData } from './starredTypes';
 import {
@@ -66,7 +67,6 @@ import {
   applyTimelinePrivateStorageChange,
   getTimelinePrivateItemSync,
   hydrateTimelinePrivateItem,
-  setTimelinePrivateItem,
 } from './timelinePrivateStorage';
 import {
   type AnchorSyncResult,
@@ -103,6 +103,19 @@ const HOST_CHROME_SELECTOR = [
   '[class*="showLessLabel"]',
 ].join(',');
 
+function isPixelPosition(value: unknown): value is Record<string, unknown> & { top: number; left: number } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return (row.version === undefined || row.version === 1) &&
+    Number.isFinite(row.top) && Number.isFinite(row.left);
+}
+
+function isPercentPosition(value: unknown): value is Record<string, unknown> & { topPercent: number; leftPercent: number } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return row.version === 2 && Number.isFinite(row.topPercent) && Number.isFinite(row.leftPercent);
+}
+
 type ExtGlobal = typeof globalThis & {
   chrome?: {
     storage?: {
@@ -114,6 +127,9 @@ type ExtGlobal = typeof globalThis & {
         addListener(
           cb: (changes: Record<string, { newValue: unknown }>, area: string) => void,
         ): void;
+        removeListener(
+          cb: (changes: Record<string, { newValue: unknown }>, area: string) => void,
+        ): void;
       };
     };
     runtime?: { lastError?: { message: string } };
@@ -121,11 +137,14 @@ type ExtGlobal = typeof globalThis & {
   browser?: {
     storage?: {
       sync?: {
-        get(k: Record<string, unknown>): Promise<Record<string, unknown>>;
+        get(k: string | Record<string, unknown>): Promise<Record<string, unknown>>;
         set?(items: Record<string, unknown>): void;
       };
       onChanged?: {
         addListener(
+          cb: (changes: Record<string, { newValue: unknown }>, area: string) => void,
+        ): void;
+        removeListener(
           cb: (changes: Record<string, { newValue: unknown }>, area: string) => void,
         ): void;
       };
@@ -349,6 +368,7 @@ export class TimelineManager {
   private collapsedMarkers: Set<string> = new Set();
   private timelineHierarchyAccountScope: AccountScope | null = null;
   private timelineHierarchyStorageKey: string = StorageKeys.TIMELINE_HIERARCHY;
+  private hierarchySource: 'legacy' | 'aggregate' | null = null;
   private markerLevelEnabled = false;
   private contextMenu: HTMLElement | null = null;
   private onContextMenuKeydown: ((ev: KeyboardEvent) => void) | null = null;
@@ -372,6 +392,8 @@ export class TimelineManager {
   private onSliderLeave: (() => void) | null = null;
   private draggable = false;
   private barDragging = false;
+  private barMoved = false;
+  private positionSaveRevision = 0;
   private barStartPos = { x: 0, y: 0 };
   private barStartOffset = { x: 0, y: 0 };
   private onBarPointerDown: ((ev: PointerEvent) => void) | null = null;
@@ -610,55 +632,14 @@ export class TimelineManager {
       this.previewPanel?.setPinned(res?.[StorageKeys.TIMELINE_PREVIEW_PINNED] === true);
       this.rtl = applyRTLClass(res?.[StorageKeys.LANGUAGE] as string | null | undefined);
 
-      // Load position with auto-migration from v1 to v2
-      const position = timelineDraggable
-        ? (res?.[StorageKeys.TIMELINE_POSITION] as
-            | {
-                version?: number;
-                topPercent?: number;
-                leftPercent?: number;
-                top?: number;
-                left?: number;
-              }
-            | undefined)
-        : undefined;
-      if (position) {
-        const viewportWidth = window.innerWidth;
-        const viewportHeight = window.innerHeight;
-
-        // v2 format: use percentage (responsive)
-        if (
-          position.version === 2 &&
-          position.topPercent !== undefined &&
-          position.leftPercent !== undefined
-        ) {
-          const top = (position.topPercent / 100) * viewportHeight;
-          const left = (position.leftPercent / 100) * viewportWidth;
-          this.applyPosition(top, left);
-        }
-        // v1 format: migrate to v2 (auto-upgrade)
-        else if (position.top !== undefined && position.left !== undefined) {
-          // Apply old position first
-          this.applyPosition(position.top, position.left);
-
-          // Migrate to v2 format (percentage-based)
-          const migratedPosition = {
-            version: 2,
-            topPercent: (position.top / viewportHeight) * 100,
-            leftPercent: (position.left / viewportWidth) * 100,
-          };
-          (g.chrome?.storage?.sync || g.browser?.storage?.sync)?.set?.({
-            [StorageKeys.TIMELINE_POSITION]: migratedPosition,
-          });
-        }
-      }
+      if (timelineDraggable) this.applyStoredPosition(res?.[StorageKeys.TIMELINE_POSITION]);
       this.previewPanel?.reposition();
 
       // listen for changes from popup and update mode live
       try {
         const onChanged = g.chrome?.storage?.onChanged || g.browser?.storage?.onChanged;
         if (onChanged) {
-          onChanged.addListener((changes: Record<string, { newValue: unknown }>, area: string) => {
+          const onSettingsChange = (changes: Record<string, { newValue: unknown }>, area: string) => {
             if (area !== 'sync') return;
             if (changes?.[StorageKeys.TIMELINE_SCROLL_MODE]) {
               const n = changes[StorageKeys.TIMELINE_SCROLL_MODE].newValue;
@@ -700,7 +681,9 @@ export class TimelineManager {
               const newLang = changes[StorageKeys.LANGUAGE].newValue as string | null | undefined;
               this.applyRTLUpdate(newLang);
             }
-          });
+          };
+          onChanged.addListener(onSettingsChange);
+          this.eventBusUnsubscribers.push(() => onChanged.removeListener(onSettingsChange));
         }
       } catch {}
     } catch (err) {
@@ -891,20 +874,19 @@ export class TimelineManager {
     return true;
   }
 
-  private parseTimelineStarIds(raw: unknown): Set<string> | null {
-    if (typeof raw !== 'string') return null;
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (!Array.isArray(parsed) || !parsed.every((turnId) => typeof turnId === 'string')) {
-        return null;
-      }
-      return new Set(parsed);
-    } catch {
-      return null;
-    }
+  private getHostStarKeys(): string[] {
+    if (!this.conversationId) return [];
+    return [...new Set([this.getStarsStorageKey(), this.getRouteStarsStorageKey(), this.getLegacyStarsStorageKey()]
+      .filter((key): key is string => key !== null))];
   }
 
-  private applyStarredIdSet(nextSet: Set<string>, persistLocal = true): void {
+  private sharedStarIds = new Set<string>();
+
+  private refreshStarredView(): void {
+    this.applyStarredIdSet(new Set([...readHostStars(this.getHostStarKeys()), ...this.sharedStarIds]));
+  }
+
+  private applyStarredIdSet(nextSet: Set<string>): void {
     if (this.areStarredSetsEqual(this.starred, nextSet)) return;
 
     // Clean up starredAtMap for removed entries
@@ -913,8 +895,6 @@ export class TimelineManager {
     }
 
     this.starred = new Set(nextSet);
-
-    if (persistLocal) this.saveStars();
 
     for (const marker of this.markers) {
       const want = this.starred.has(marker.id);
@@ -936,59 +916,26 @@ export class TimelineManager {
     }
   }
 
-  private applySharedStarredData(data?: StarredMessagesData | null, old?: StarredMessagesData, imported = false): void {
+  private applySharedStarredData(data?: StarredMessagesData | null): void {
     if (!this.conversationId) return;
-
-    const rawMessages = data?.messages?.[this.conversationId];
-    const conversationMessages = Array.isArray(rawMessages) ? rawMessages : [];
-    const key = this.getStarsStorageKey();
-    const nextSet = (key && this.parseTimelineStarIds(localStorage.getItem(key))) || new Set<string>();
-    const sharedIds = new Set(conversationMessages.map(message => String(message.turnId)));
-    for (const previous of (!imported && old?.messages?.[this.conversationId]) || []) {
-      if (!sharedIds.has(previous.turnId)) nextSet.delete(previous.turnId);
+    if (data != null && (!data.messages || typeof data.messages !== 'object' ||
+        Array.isArray(data.messages) || !Object.values(data.messages).every(rows =>
+          Array.isArray(rows) && rows.every(row => row && typeof row.turnId === 'string')))) return;
+    const url = this.options.conversationUrl ?? location.href;
+    const messages = data ? findMatchingStarredMessages(data, this.conversationId, url).messages : [];
+    this.sharedStarIds = new Set(messages.map(message => message.turnId));
+    for (const msg of messages) {
+      if (msg.starredAt) this.starredAtMap.set(msg.turnId, msg.starredAt);
     }
-    for (const id of sharedIds) nextSet.add(id);
-
-    // Update starredAt map from shared data
-    for (const msg of conversationMessages) {
-      if (msg.starredAt) this.starredAtMap.set(String(msg.turnId), msg.starredAt);
-    }
-
-    this.applyStarredIdSet(nextSet, !imported);
+    this.refreshStarredView();
   }
 
   private async syncStarredFromService(): Promise<void> {
     if (!this.conversationId) return;
+    const revision = this.sharedStarIds;
     try {
       const data = await StarredMessagesService.getAllStarredMessages();
-      const matched = findMatchingStarredMessages(data, this.conversationId, window.location.href);
-
-      let messages = matched.messages;
-      const needsReconcile = matched.sourceConversationIds.some(
-        (sourceConversationId) => sourceConversationId !== this.conversationId,
-      );
-
-      if (needsReconcile) {
-        const reconciled = await StarredMessagesService.reconcileConversationIds(
-          this.conversationId,
-          matched.sourceConversationIds,
-          window.location.href,
-        );
-        if (reconciled.length > 0) {
-          messages = reconciled;
-        }
-      }
-
-      // Stars made by older clients can exist only in the conversation's host storage.
-      const nextSet = new Set(this.starred);
-      for (const message of messages) nextSet.add(String(message.turnId));
-
-      // Update starredAt map from service data
-      for (const msg of messages) {
-        if (msg.starredAt) this.starredAtMap.set(String(msg.turnId), msg.starredAt);
-      }
-
-      this.applyStarredIdSet(nextSet, false);
+      if (this.isCurrentContext() && this.sharedStarIds === revision) this.applySharedStarredData(data);
     } catch (error) {
       console.warn('[Timeline] Failed to sync starred messages from shared storage:', error);
     }
@@ -2673,20 +2620,25 @@ export class TimelineManager {
 
   private setupEventListeners(): void {
     const reloadStoredMarks = (event: StorageEvent) => {
-      if (!event.key || (event.key !== this.getPinsStorageKey() && event.key !== this.getStarsStorageKey())) return;
-      const value = localStorage.getItem(event.key);
-      applyTimelinePrivateStorageChange(event.key, value);
-      if (event.key === this.getPinsStorageKey()) {
-        void this.loadTextPins().then(() => {
-          if (this.isCurrentContext()) {
-            this.renderTextPinBadges();
-            this.updatePinControlsState();
-          }
+      if (this.hierarchySource === 'legacy' &&
+          (event.key === this.getLevelsStorageKey() || event.key === this.getCollapsedStorageKey())) {
+        void this.loadTimelineHierarchyFromExtensionStorage().then(() => {
+          if (!this.isCurrentContext()) return;
+          this.updateTimelineGeometry();
+          this.updateVirtualRangeAndRender();
         });
-      } else {
-        const ids = value === null ? new Set<string>() : this.parseTimelineStarIds(value);
-        if (ids) this.applyStarredIdSet(ids, false);
+        return;
       }
+      if (event.key === null || this.getHostStarKeys().includes(event.key)) this.refreshStarredView();
+      if (!event.key || event.key !== this.getPinsStorageKey()) return;
+      applyTimelinePrivateStorageChange(event.key, localStorage.getItem(event.key));
+      void this.loadTextPins().then(() => {
+        if (this.isCurrentContext()) {
+          this.renderTextPinBadges();
+          this.updatePinControlsState();
+        }
+      });
+
     };
     window.addEventListener('storage', reloadStoredMarks);
     this.eventBusUnsubscribers.push(() => window.removeEventListener('storage', reloadStoredMarks));
@@ -3014,6 +2966,7 @@ export class TimelineManager {
       // Position drag only when enabled
       if (!this.draggable) return;
       this.barDragging = true;
+      this.barMoved = false;
       this.barStartPos = { x: ev.clientX, y: ev.clientY };
       const rect = this.ui.timelineBar!.getBoundingClientRect();
       this.barStartOffset = { x: rect.left, y: rect.top };
@@ -3042,37 +2995,12 @@ export class TimelineManager {
     if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
       this.onChromeStorageChanged = (changes, areaName) => {
         if (areaName === 'local') {
-          const privateStarsKey = this.getStarsStorageKey();
-          const privateStarsChange = privateStarsKey ? changes[privateStarsKey] : undefined;
-          if (privateStarsChange && privateStarsKey) {
-            applyTimelinePrivateStorageChange(privateStarsKey, privateStarsChange.newValue);
-            const nextIds =
-              privateStarsChange.newValue === undefined
-                ? new Set<string>()
-                : this.parseTimelineStarIds(privateStarsChange.newValue);
-            if (nextIds) this.applyStarredIdSet(nextIds, false);
-          }
-
           const starredChange = changes[StorageKeys.TIMELINE_STARRED_MESSAGES];
-          if (starredChange) {
-            this.applySharedStarredData(
-              starredChange.newValue as StarredMessagesData | null,
-              starredChange.oldValue as StarredMessagesData | undefined,
-              Boolean(changes[LOCAL_TRANSFER_STAR_REVISION]) || starredChange.newValue === undefined,
-            );
-          }
+          if (starredChange) this.applySharedStarredData(starredChange.newValue as StarredMessagesData | undefined);
 
           const timelineHierarchyChange = changes[this.timelineHierarchyStorageKey];
           if (timelineHierarchyChange && this.conversationId) {
-            const data = resolveTimelineHierarchyDataForStorageScope(
-              {
-                [this.timelineHierarchyStorageKey]: timelineHierarchyChange.newValue,
-              },
-              this.timelineHierarchyAccountScope?.accountKey,
-              this.timelineHierarchyAccountScope?.routeUserId ?? null,
-            );
-            const conversationData = data.conversations[this.conversationId] || null;
-            this.applyTimelineHierarchyConversationData(conversationData);
+            this.readHierarchySources(timelineHierarchyChange.newValue);
             this.updateTimelineGeometry();
             this.updateVirtualRangeAndRender();
           }
@@ -3098,7 +3026,6 @@ export class TimelineManager {
         if (this.starred.has(turnId)) {
           this.starred.delete(turnId);
           this.starredAtMap.delete(turnId);
-          this.saveStars();
 
           // Update marker UI
           const marker = this.markerMap.get(turnId);
@@ -3122,7 +3049,6 @@ export class TimelineManager {
         if (!this.starred.has(turnId)) {
           this.starred.add(turnId);
           this.starredAtMap.set(turnId, Date.now());
-          this.saveStars();
 
           // Update marker UI
           const marker = this.markerMap.get(turnId);
@@ -3584,11 +3510,26 @@ export class TimelineManager {
     }
   }
 
-  private saveTextPins(): void {
+  private editStoredPin(turnId: string, pinId: string, added?: TimelineTextPin): boolean {
     const key = this.getPinsStorageKey();
-    if (!key) return;
-    const pins = Array.from(this.pinsByTurn.values()).flat();
-    void setTimelinePrivateItem(key, JSON.stringify({ version: 1, pins }));
+    if (!key || !this.isCurrentContext()) return false;
+    try {
+      const raw = localStorage.getItem(key);
+      const envelope: unknown = raw === null ? { version: 1, pins: [] } : JSON.parse(raw);
+      const entries = Array.isArray(envelope) ? envelope : isRecord(envelope) ? envelope.pins : null;
+      if (!Array.isArray(entries)) return false;
+      const next = entries.filter((entry) => entry?.id !== pinId || entry?.turnId !== turnId);
+      if (added) {
+        if (next.length !== entries.length) return false;
+        next.push(added);
+      }
+      const updated = Array.isArray(envelope) ? next : { ...envelope as object, pins: next };
+      localStorage.setItem(key, JSON.stringify(updated));
+      return true;
+    } catch (error) {
+      console.warn('[Timeline] Could not update this pin:', error);
+      return false;
+    }
   }
 
   private clamp01(value: number): number {
@@ -3751,14 +3692,11 @@ export class TimelineManager {
       text: this.extractTextAroundPoint(clientX, clientY, target),
       createdAt: Date.now(),
     };
-    const pins = this.pinsByTurn.get(marker.id) ?? [];
-    pins.push(pin);
-    pins.sort((a, b) => a.yOffset - b.yOffset);
-    this.pinsByTurn.set(marker.id, pins);
+    if (!this.editStoredPin(marker.id, pin.id, pin)) return;
+    void this.loadTextPins();
     this.activePinByTurn.set(marker.id, pin.id);
     this.pinFocusTurnId = marker.id;
     this.activeTurnId = marker.id;
-    this.saveTextPins();
     this.updatePinDotState(marker.id);
     this.renderTextPinBadges();
     this.updateActiveDotUI();
@@ -4097,6 +4035,7 @@ export class TimelineManager {
   }
 
   private removeTextPin(turnId: string, pinId: string): void {
+    if (!this.editStoredPin(turnId, pinId)) return;
     const pins = this.pinsByTurn.get(turnId) ?? [];
     const removedIndex = Math.max(
       0,
@@ -4120,7 +4059,7 @@ export class TimelineManager {
     }
     this.pinBadges.get(pinId)?.remove();
     this.pinBadges.delete(pinId);
-    this.saveTextPins();
+    void this.loadTextPins();
     this.updatePinDotState(turnId);
     this.renderTextPinBadges();
     this.updateActiveDotUI();
@@ -5274,6 +5213,7 @@ export class TimelineManager {
     if (!this.barDragging) return;
     const dx = e.clientX - this.barStartPos.x;
     const dy = e.clientY - this.barStartPos.y;
+    this.barMoved = dx !== 0 || dy !== 0;
     this.ui.timelineBar!.style.left = `${this.barStartOffset.x + dx}px`;
     this.ui.timelineBar!.style.top = `${this.barStartOffset.y + dy}px`;
     this.positionPinControls();
@@ -5281,28 +5221,45 @@ export class TimelineManager {
 
   private endBarDrag(_e: PointerEvent): void {
     this.barDragging = false;
-    this.savePosition();
+    if (this.barMoved) void this.savePosition();
     window.removeEventListener('pointermove', this.onBarPointerMove!);
   }
 
-  private savePosition(): void {
-    if (!this.ui.timelineBar) return;
-    const rect = this.ui.timelineBar.getBoundingClientRect();
-    const viewportWidth = window.innerWidth;
-    const viewportHeight = window.innerHeight;
+  private async savePosition(): Promise<void> {
+    const bar = this.ui.timelineBar;
+    if (!bar) return;
+    const rect = bar.getBoundingClientRect();
+    const revision = ++this.positionSaveRevision;
+    const topPercent = (rect.top / window.innerHeight) * 100;
+    const leftPercent = (rect.left / window.innerWidth) * 100;
+    try {
+      const storage = globalThis.chrome?.storage?.sync ?? (globalThis as ExtGlobal).browser?.storage?.sync;
+      if (!storage) return;
+      const key = StorageKeys.TIMELINE_POSITION;
+      const items = await storage.get(key);
+      if (revision !== this.positionSaveRevision || this.destroyed) return;
+      const old: unknown = items[key];
+      let next;
+      if (!Object.hasOwn(items, key)) {
+        next = { version: 2, topPercent, leftPercent };
+      } else if (isPixelPosition(old)) {
+        next = { ...old, top: rect.top, left: rect.left };
+      } else if (isPercentPosition(old)) {
+        next = { ...old, topPercent, leftPercent };
+      } else {
+        return;
+      }
+      await storage.set?.({ [key]: next });
+    } catch (error) {
+      console.warn('[Timeline] Could not save position:', error);
+    }
+  }
 
-    // Save position as percentage of viewport for responsive design
-    const position = {
-      version: 2,
-      topPercent: (rect.top / viewportHeight) * 100,
-      leftPercent: (rect.left / viewportWidth) * 100,
-    };
-
-    const g = globalThis as ExtGlobal;
-    if (g.chrome?.storage?.sync?.set) {
-      g.chrome.storage.sync.set({ [StorageKeys.TIMELINE_POSITION]: position });
-    } else if (g.browser?.storage?.sync?.set) {
-      g.browser.storage.sync.set({ [StorageKeys.TIMELINE_POSITION]: position });
+  private applyStoredPosition(position: unknown): void {
+    if (isPixelPosition(position)) this.applyPosition(position.top, position.left);
+    if (isPercentPosition(position)) {
+      this.applyPosition((position.topPercent / 100) * window.innerHeight,
+        (position.leftPercent / 100) * window.innerWidth);
     }
   }
 
@@ -5384,28 +5341,7 @@ export class TimelineManager {
       return;
     }
 
-    const position = res?.[StorageKeys.TIMELINE_POSITION] as
-      | { version?: number; topPercent?: number; leftPercent?: number; top?: number; left?: number }
-      | undefined;
-    if (!position) return;
-
-    const viewportWidth = window.innerWidth;
-    const viewportHeight = window.innerHeight;
-
-    // v2 format: use percentage (responsive)
-    if (
-      position.version === 2 &&
-      position.topPercent !== undefined &&
-      position.leftPercent !== undefined
-    ) {
-      const top = (position.topPercent / 100) * viewportHeight;
-      const left = (position.leftPercent / 100) * viewportWidth;
-      this.applyPosition(top, left);
-    }
-    // v1 format: keep absolute position (no resize adjustment for legacy)
-    else if (position.top !== undefined && position.left !== undefined) {
-      this.applyPosition(position.top, position.left);
-    }
+    this.applyStoredPosition(res?.[StorageKeys.TIMELINE_POSITION]);
   }
 
   private hideTooltip(immediate = false): void {
@@ -5423,40 +5359,32 @@ export class TimelineManager {
 
   private async toggleStar(turnId: string): Promise<void> {
     const id = String(turnId || '');
-    if (!id) return;
-
+    if (!id || !this.conversationId || !this.isCurrentContext()) return;
     const wasStarred = this.starred.has(id);
-
+    const url = this.options.conversationUrl ?? location.href;
+    const now = Date.now();
+    try {
+      if (wasStarred) {
+        await StarredMessagesService.removeStarredMessage(this.conversationId, id, url);
+      } else {
+        const marker = this.markerMap.get(id);
+        if (!marker) return;
+        await StarredMessagesService.addStarredMessage({
+          turnId: id, content: marker.summary, conversationId: this.conversationId,
+          conversationUrl: url, conversationTitle: this.getConversationTitle(), starredAt: now,
+        });
+      }
+    } catch (error) {
+      console.warn('[Timeline] Star change was not saved:', error);
+      return;
+    }
+    if (!this.isCurrentContext()) return;
     if (wasStarred) {
       this.starred.delete(id);
       this.starredAtMap.delete(id);
     } else {
       this.starred.add(id);
-    }
-
-    this.saveStars();
-
-    // Update global starred messages service
-    if (wasStarred) {
-      // Remove from global storage
-      await StarredMessagesService.removeStarredMessage(this.conversationId!, id);
-    } else {
-      // Add to global storage with full message info
-      const m = this.markerMap.get(id);
-      if (m) {
-        const conversationTitle = this.getConversationTitle();
-        const now = Date.now();
-        const message: StarredMessage = {
-          turnId: id,
-          content: m.summary,
-          conversationId: this.conversationId!,
-          conversationUrl: window.location.href,
-          conversationTitle,
-          starredAt: now,
-        };
-        this.starredAtMap.set(id, now);
-        await StarredMessagesService.addStarredMessage(message);
-      }
+      this.starredAtMap.set(id, now);
     }
 
     // Update UI for ALL markers with this ID (handle duplicates)
@@ -5488,43 +5416,8 @@ export class TimelineManager {
     );
   }
 
-  /** Save starred ids to extension-private storage. */
-  private saveStars(): void {
-    const key = this.getStarsStorageKey();
-    if (!key) return;
-    void setTimelinePrivateItem(key, JSON.stringify(Array.from(this.starred)));
-  }
-
-  /** Load starred ids from the synchronous front cache, hydrating on miss. */
   private async loadStars(): Promise<void> {
-    this.starred.clear();
-    const key = this.getStarsStorageKey();
-    if (!key) return;
-
-    const fallbackKeys = [this.getRouteStarsStorageKey(), this.getLegacyStarsStorageKey()].filter(
-      (candidate): candidate is string => Boolean(candidate && candidate !== key),
-    );
-
-    let raw = getTimelinePrivateItemSync(key);
-    if (!raw) raw = await hydrateTimelinePrivateItem(key);
-    if (this.destroyed || key !== this.getStarsStorageKey()) return;
-    let parsed = this.parseTimelineStarIds(raw);
-    if (!parsed) {
-      for (const fallbackKey of fallbackKeys) {
-        let fallbackRaw = getTimelinePrivateItemSync(fallbackKey);
-        if (!fallbackRaw) fallbackRaw = await hydrateTimelinePrivateItem(fallbackKey);
-        if (this.destroyed || key !== this.getStarsStorageKey()) return;
-        const fallbackParsed = this.parseTimelineStarIds(fallbackRaw);
-        if (fallbackRaw && fallbackParsed) {
-          await setTimelinePrivateItem(key, fallbackRaw);
-          if (this.destroyed || key !== this.getStarsStorageKey()) return;
-          parsed = fallbackParsed;
-          break;
-        }
-      }
-    }
-    if (!parsed) return;
-    this.starred = parsed;
+    this.refreshStarredView();
   }
 
   // ===== Marker Level Methods =====
@@ -5533,41 +5426,32 @@ export class TimelineManager {
     return this.conversationId ? getLegacyTimelineLevelsStorageKey(this.conversationId) : null;
   }
 
-  /* Save marker levels to extension-private aggregate storage. */
-  private saveMarkerLevels(): void {
-    void this.persistTimelineHierarchyToExtensionStorage();
-  }
-
-  // ===== Collapsed Markers Methods =====
-
   private getCollapsedStorageKey(): string | null {
     return this.conversationId ? getLegacyTimelineCollapsedStorageKey(this.conversationId) : null;
   }
 
-  private saveCollapsedMarkers(): void {
-    void this.persistTimelineHierarchyToExtensionStorage();
-  }
-
-  private hasTimelineHierarchyData(): boolean {
-    return this.markerLevels.size > 0 || this.collapsedMarkers.size > 0;
-  }
-
-  private buildTimelineHierarchyConversationData(): TimelineHierarchyConversationData | null {
-    if (!this.conversationId || !this.hasTimelineHierarchyData()) {
-      return null;
+  private async saveHierarchyEdit(edit: HierarchyEdit): Promise<void> {
+    if (!this.isCurrentContext() || !this.hierarchySource || !this.conversationId) return;
+    try {
+      if (this.hierarchySource === 'legacy') {
+        const key = edit.kind === 'level' ? this.getLevelsStorageKey()! : this.getCollapsedStorageKey()!;
+        const stored = localStorage.getItem(key);
+        const value = stored === null ? (edit.kind === 'level' ? {} : []) : JSON.parse(stored);
+        localStorage.setItem(key, JSON.stringify(editHierarchyField(value, edit)));
+      } else {
+        const response = await chrome.runtime.sendMessage({
+          type: 'gv.timeline.editHierarchy', payload: { ...edit, conversationId: this.conversationId },
+        });
+        if (!response?.ok) throw new Error(response?.error ?? 'hierarchy_edit_failed');
+      }
+    } catch (error) {
+      console.warn('[Timeline] Failed to save marker edit:', error);
+      if (this.isCurrentContext()) {
+        await this.loadTimelineHierarchyFromExtensionStorage();
+        this.updateTimelineGeometry();
+        this.updateVirtualRangeAndRender();
+      }
     }
-
-    const levels: Record<string, MarkerLevel> = {};
-    this.markerLevels.forEach((level, turnId) => {
-      levels[turnId] = level;
-    });
-
-    return {
-      conversationUrl: window.location.href,
-      levels,
-      collapsed: Array.from(this.collapsedMarkers),
-      updatedAt: Date.now(),
-    };
   }
 
   private buildLegacyTimelineHierarchyMigration(): LegacyTimelineHierarchyMigration {
@@ -5691,107 +5575,28 @@ export class TimelineManager {
       const storageValues = (await chrome.storage.local.get(
         getTimelineHierarchyStorageKeysToRead(this.timelineHierarchyAccountScope?.accountKey),
       )) as Record<string, unknown>;
-      const data = resolveTimelineHierarchyDataForStorageScope(
-        storageValues,
-        this.timelineHierarchyAccountScope?.accountKey,
-        this.timelineHierarchyAccountScope?.routeUserId ?? null,
-      );
-      const conversationData = data.conversations[this.conversationId] || null;
-      const legacyMigration = this.buildLegacyTimelineHierarchyMigration();
-
-      if (conversationData) {
-        this.applyTimelineHierarchyConversationData(conversationData);
-      } else if (legacyMigration.valid && legacyMigration.keys.length > 0) {
-        this.applyTimelineHierarchyConversationData(legacyMigration.data);
-      } else {
-        this.applyTimelineHierarchyConversationData(null);
-      }
-
-      // Legacy values are migration input only. Re-write the authoritative
-      // aggregate (extension data wins on conflict), verify a fresh read, and
-      // only then remove the exact host keys that were represented.
-      if (legacyMigration.valid && legacyMigration.keys.length > 0) {
-        const verified = await this.persistTimelineHierarchyToExtensionStorage();
-        if (verified) {
-          for (const key of legacyMigration.keys) {
-            try {
-              localStorage.removeItem(key);
-            } catch {
-              // Leave a failed removal for a later reload retry.
-            }
-          }
-        }
-      }
+      if (!this.isCurrentContext()) return;
+      this.readHierarchySources(storageValues[this.timelineHierarchyStorageKey]);
     } catch (error) {
+      this.hierarchySource = null;
       console.warn('[Timeline] Failed to load timeline hierarchy from extension storage:', error);
     }
   }
 
-  private areTimelineHierarchyConversationDataEqual(
-    a: TimelineHierarchyConversationData | null,
-    b: TimelineHierarchyConversationData | null,
-  ): boolean {
-    if (!a || !b) return a === b;
-    if (a.conversationUrl !== b.conversationUrl || a.updatedAt !== b.updatedAt) return false;
-    if (a.collapsed.length !== b.collapsed.length) return false;
-    if (a.collapsed.some((turnId, index) => b.collapsed[index] !== turnId)) return false;
-    const aLevels = Object.entries(a.levels).sort(([left], [right]) => left.localeCompare(right));
-    const bLevels = Object.entries(b.levels).sort(([left], [right]) => left.localeCompare(right));
-    return (
-      aLevels.length === bLevels.length &&
-      aLevels.every(([turnId, level], index) => {
-        const other = bLevels[index];
-        return other?.[0] === turnId && other[1] === level;
-      })
-    );
-  }
-
-  private async persistTimelineHierarchyToExtensionStorage(): Promise<boolean> {
-    if (!this.conversationId || typeof chrome === 'undefined' || !chrome.storage?.local?.get) {
-      return false;
+  private readHierarchySources(raw: unknown): void {
+    if (!this.conversationId) return;
+    this.hierarchySource = null;
+    if (raw !== undefined && (!isRecord(raw) || !isRecord(raw.conversations))) return;
+    if (isRecord(raw) && isRecord(raw.conversations) && Object.hasOwn(raw.conversations, this.conversationId)) {
+      if (!isRecord(raw.conversations[this.conversationId])) return;
+      const data = resolveTimelineHierarchyDataForStorageScope({ [this.timelineHierarchyStorageKey]: raw });
+      this.applyTimelineHierarchyConversationData(data.conversations[this.conversationId] ?? null);
+      this.hierarchySource = 'aggregate';
+      return;
     }
-
-    try {
-      const conversationId = this.conversationId;
-      const storageKey = this.timelineHierarchyStorageKey;
-      const keysToRead = getTimelineHierarchyStorageKeysToRead(
-        this.timelineHierarchyAccountScope?.accountKey,
-      );
-      const storageValues = (await chrome.storage.local.get(keysToRead)) as Record<string, unknown>;
-      const existing = resolveTimelineHierarchyDataForStorageScope(
-        storageValues,
-        this.timelineHierarchyAccountScope?.accountKey,
-        this.timelineHierarchyAccountScope?.routeUserId ?? null,
-      );
-      const conversations = { ...existing.conversations };
-      const currentConversationData = this.buildTimelineHierarchyConversationData();
-
-      if (currentConversationData) {
-        conversations[conversationId] = currentConversationData;
-      } else {
-        delete conversations[conversationId];
-      }
-
-      await chrome.storage.local.set({
-        [storageKey]: { conversations },
-      });
-      const readbackValues = (await chrome.storage.local.get(keysToRead)) as Record<
-        string,
-        unknown
-      >;
-      const readback = resolveTimelineHierarchyDataForStorageScope(
-        readbackValues,
-        this.timelineHierarchyAccountScope?.accountKey,
-        this.timelineHierarchyAccountScope?.routeUserId ?? null,
-      );
-      return this.areTimelineHierarchyConversationDataEqual(
-        currentConversationData,
-        readback.conversations[conversationId] || null,
-      );
-    } catch (error) {
-      console.warn('[Timeline] Failed to persist timeline hierarchy to extension storage:', error);
-      return false;
-    }
+    const legacy = this.buildLegacyTimelineHierarchyMigration();
+    this.applyTimelineHierarchyConversationData(legacy.data);
+    if (legacy.valid) this.hierarchySource = legacy.keys.length ? 'legacy' : 'aggregate';
   }
 
   private isMarkerCollapsed(turnId: string): boolean {
@@ -5804,7 +5609,7 @@ export class TimelineManager {
     } else {
       this.collapsedMarkers.add(turnId);
     }
-    this.saveCollapsedMarkers();
+    void this.saveHierarchyEdit({ kind: 'collapsed', turnId, value: this.collapsedMarkers.has(turnId) });
     this.updateTimelineGeometry();
     this.updateVirtualRangeAndRender();
   }
@@ -5953,7 +5758,7 @@ export class TimelineManager {
     } else {
       this.markerLevels.set(turnId, level);
     }
-    this.saveMarkerLevels();
+    void this.saveHierarchyEdit({ kind: 'level', turnId, value: level });
 
     // Update all dots with this turnId
     this.markers.forEach((marker) => {
@@ -6116,6 +5921,7 @@ export class TimelineManager {
   private async initKeyboardShortcuts(): Promise<void> {
     try {
       await keyboardShortcutService.init();
+      if (!this.isCurrentContext()) return;
 
       // Register shortcut handler with queue support
       this.shortcutUnsubscribe = keyboardShortcutService.on((action, event) => {

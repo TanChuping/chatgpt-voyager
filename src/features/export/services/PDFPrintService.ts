@@ -31,6 +31,7 @@ export class PDFPrintService {
   private static INLINE_DECODE_TIMEOUT_MS = 1_000;
   private static cleanupFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   private static originalDocumentTitle: string | null = null;
+  private static readonly afterPrint = () => this.cleanup();
 
   /**
    * Export conversation as PDF using browser print
@@ -107,16 +108,16 @@ export class PDFPrintService {
 
     if (safari) {
       this.forceStyleFlush(container);
-      this.triggerPrint();
       this.registerCleanupHandlers();
+      this.triggerPrint();
       void inlineImagesPromise;
       return;
     }
 
     await inlineImagesPromise;
     await this.delay(100);
-    this.triggerPrint();
     this.registerCleanupHandlers();
+    this.triggerPrint();
   }
 
   private static triggerPrint(): void {
@@ -145,12 +146,8 @@ export class PDFPrintService {
 
   private static registerCleanupHandlers(): void {
     // Prefer afterprint (reliable when supported); keep a fallback timer in case it never fires.
-    const cleanupNow = (): void => {
-      this.cleanup();
-    };
-
     try {
-      window.addEventListener('afterprint', cleanupNow, { once: true });
+      window.addEventListener('afterprint', this.afterPrint, { once: true });
     } catch {
       /* ignore */
     }
@@ -1241,6 +1238,7 @@ export class PDFPrintService {
    * Cleanup print container and styles
    */
   private static cleanup(): void {
+    window.removeEventListener('afterprint', this.afterPrint);
     if (this.cleanupFallbackTimer !== null) {
       try {
         clearTimeout(this.cleanupFallbackTimer);

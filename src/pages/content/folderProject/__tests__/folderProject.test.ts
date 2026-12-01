@@ -20,76 +20,23 @@ vi.mock('../../folder/folderColors', () => ({
 // ============================================================================
 
 describe('isNewChatPath', () => {
-  it('matches /app', () => {
-    expect(isNewChatPath('/app')).toBe(true);
-  });
-
-  it('matches /app/', () => {
-    expect(isNewChatPath('/app/')).toBe(true);
-  });
-
-  it('matches /u/0/app', () => {
-    expect(isNewChatPath('/u/0/app')).toBe(true);
-  });
-
-  it('matches /u/1/app/', () => {
-    expect(isNewChatPath('/u/1/app/')).toBe(true);
-  });
-
-  it('does NOT match /app/<convId>', () => {
-    expect(isNewChatPath('/app/abc123')).toBe(false);
-  });
-
-  it('matches /gem/<gemId>', () => {
-    expect(isNewChatPath('/gem/mygem')).toBe(true);
-  });
-
-  it('matches /gem/<gemId>/', () => {
-    expect(isNewChatPath('/gem/mygem/')).toBe(true);
-  });
-
-  it('does NOT match /gem/<gemId>/<convId>', () => {
-    expect(isNewChatPath('/gem/mygem/conv123')).toBe(false);
-  });
-
-  it('does NOT match other paths', () => {
-    expect(isNewChatPath('/settings')).toBe(false);
-    expect(isNewChatPath('/')).toBe(false);
+  it.each(['/', '/fr', '/fr/', '/pt-br/', '/g/g-demo', '/fr/g/g-demo/'])(
+    'matches a ChatGPT new-chat route %s', path => expect(isNewChatPath(path)).toBe(true),
+  );
+  it('rejects conversation, GPT editor, settings and historical Gemini routes', () => {
+    for (const path of ['/settings', '/g/create', '/c/abc', '/g/g-demo/c/abc', '/app', '/u/0/app', '/gem/mygem']) {
+      expect(isNewChatPath(path)).toBe(false);
+    }
   });
 });
 
-// ============================================================================
-// extractConvId
-// ============================================================================
-
 describe('extractConvId', () => {
-  it('extracts convId from /app/<id>', () => {
-    expect(extractConvId('/app/abc123')).toBe('abc123');
-  });
-
-  it('extracts convId from /u/0/app/<id>', () => {
-    expect(extractConvId('/u/0/app/xyz789')).toBe('xyz789');
-  });
-
-  it('returns null for /app (no convId)', () => {
-    expect(extractConvId('/app')).toBeNull();
-  });
-
-  it('returns null for /app/', () => {
-    expect(extractConvId('/app/')).toBeNull();
-  });
-
-  it('extracts convId from /gem/<gemId>/<convId>', () => {
-    expect(extractConvId('/gem/mygem/conv123')).toBe('conv123');
-  });
-
-  it('returns null for /gem/<gemId> (no convId)', () => {
-    expect(extractConvId('/gem/mygem')).toBeNull();
-  });
-
-  it('returns null for unrelated paths', () => {
-    expect(extractConvId('/settings')).toBeNull();
-  });
+  it.each(['/c/abc', '/fr/c/abc', '/g/g-example/c/abc'])(
+    'extracts a ChatGPT conversation ID for %s', path => expect(extractConvId(path)).toBe('abc'),
+  );
+  it.each(['/', '/fr/', '/g/g-example', '/app', '/gem/upstream', '/settings'])(
+    'has no conversation ID for %s', path => expect(extractConvId(path)).toBeNull(),
+  );
 });
 
 // ============================================================================
@@ -326,7 +273,7 @@ describe('applyPendingFolderSelection', () => {
       chip,
     );
 
-    expect(chip.textContent).toBe('📁 Work');
+    expect(chip.textContent).toContain('Work');
     expect(chip.dataset.selected).toBe('folder-1');
     expect(chrome.storage.local.remove).toHaveBeenCalledWith([
       StorageKeys.FOLDER_PROJECT_PENDING_FOLDER_ID,

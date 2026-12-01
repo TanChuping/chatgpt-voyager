@@ -827,6 +827,9 @@
   "starredHistory": {
     "message": "Favorites history"
   },
+  "starDeleteHostFailed": {
+    "message": "Could not finish removing this star. Open its conversation and retry. Existing data in an unrecognized format is preserved."
+  },
   "viewStarredHistory": {
     "message": "Starred messages"
   },
@@ -1218,10 +1221,10 @@
     "message": "Icon rail toggle"
   },
   "driveAutoAllow": {
-    "message": "Auto-allow Google Drive"
+    "message": "Auto-allow ChatGPT Google Drive tool"
   },
   "driveAutoAllowHint": {
-    "message": "Automatically click Always allow on ChatGPT's Google Drive tool approval cards, including file uploads. Off by default. Background tabs work while the page is running."
+    "message": "Only auto-clicks Always allow on ChatGPT's in-chat Google Drive connector approval cards (not extension cloud backup). Off by default."
   },
   "quotaRing_enable": {
     "message": "Show quota ring"
@@ -1510,6 +1513,12 @@
   },
   "folderAsProject_setInstructions": {
     "message": "Set instructions"
+  },
+  "folderInstructionsChangedBeforeSave": {
+    "message": "The instructions changed while this editor was open. Your draft is still here. Choose Save again to replace the current instructions."
+  },
+  "folderInstructionsRemovedBeforeSave": {
+    "message": "This folder was removed. Copy your draft before closing the editor."
   },
   "folderAsProject_editInstructions": {
     "message": "Edit instructions"
@@ -2009,6 +2018,12 @@
   "folder_import_corrupted_data": {
     "message": "The folder backup contains invalid data."
   },
+  "folderReadonlyBackup": {
+    "message": "The saved folder library could not be read. You can download a copy of the last readable backup."
+  },
+  "folderConcurrentEdit": {
+    "message": "Another tab edited the same folder data. Your changes remain in this tab. Export these folders before reloading."
+  },
   "folder_import_save_failed": {
     "message": "Could not save the imported folders. Please check extension storage and try again."
   },
@@ -2125,6 +2140,9 @@
   },
   "textHighlightCancel": {
     "message": "Cancel"
+  },
+  "textHighlightEditConflict": {
+    "message": "This highlight changed elsewhere. Copy your draft, close the editor, and reopen the highlight."
   },
   "textHighlightStorageError": {
     "message": "Could not save the highlight."
@@ -2266,5 +2284,269 @@
   },
   "transferClose": {
     "message": "Close"
+  },
+  "customWebsiteGrantAccess": {
+    "message": "Grant site access"
+  },
+  "customWebsiteAccessGranted": {
+    "message": "Access granted on this device."
+  },
+  "customWebsiteReserved": {
+    "message": "Google API and OAuth domains cannot be added as custom Prompt Manager websites."
+  },
+  "cloudSyncSectionTitle": {
+    "message": "Backup & sync"
+  },
+  "cloudSyncNavEntry": {
+    "message": "Google Drive cloud backup"
+  },
+  "cloudSyncTitle": {
+    "message": "Google Drive cloud backup"
+  },
+  "cloudSyncSubtitle": {
+    "message": "Manual append-only snapshots in your own Google Drive (drive.file scope). Never overwrites existing cloud files or runs in the background."
+  },
+  "cloudSyncIncognitoBlocked": {
+    "message": "Cloud backup is disabled in incognito/private windows to prevent cross-session account mix-ups."
+  },
+  "cloudSyncBrowserUnsupported": {
+    "message": "Google Drive OAuth via chrome.identity is only available in Chromium-based browsers that support Chrome Identity."
+  },
+  "cloudSyncOAuthUnconfiguredTitle": {
+    "message": "Google OAuth Client ID not configured in this build"
+  },
+  "cloudSyncOAuthUnconfiguredBody": {
+    "message": "Set GPT_VOYAGER_GOOGLE_OAUTH_CLIENT_ID in .env.local (bound to extension ID {extensionId}) and rebuild to enable Google Drive connection."
+  },
+  "cloudSyncUnpackedIdHint": {
+    "message": "Local unpacked extension ID ({extensionId}) differs from the Chrome Web Store ID ({storeId}). If OAuth reports an item_id mismatch during local development, set a test Client ID for {extensionId} in .env.local."
+  },
+  "cloudSyncTargetTabLabel": {
+    "message": "Connected ChatGPT tab"
+  },
+  "cloudSyncAccountStatus": {
+    "message": "ChatGPT account: {account} (ID {fingerprint} · {origin})"
+  },
+  "cloudSyncAccountVerifiedFallback": {
+    "message": "Verified session"
+  },
+  "cloudSyncLoginRequired": {
+    "message": "Sign in to ChatGPT in the connected tab first. Cloud backup requires a verified ChatGPT account fingerprint."
+  },
+  "cloudSyncTabsBusy": {
+    "message": "Another open ChatGPT tab has unsaved folder edits or needs a refresh. Finish editing or refresh all open ChatGPT tabs and try again."
+  },
+  "cloudSyncDriveSectionTitle": {
+    "message": "Google Drive connection"
+  },
+  "cloudSyncPermissionGrantedContinue": {
+    "message": "Extension access is enabled. Click Connect Google Drive to sign in."
+  },
+  "cloudSyncConnectButton": {
+    "message": "Connect Google Drive"
+  },
+  "cloudSyncConnectedAs": {
+    "message": "Connected to Google Drive as {driveUser}"
+  },
+  "cloudSyncDisconnectSession": {
+    "message": "Stop session"
+  },
+  "cloudSyncClearTokenCache": {
+    "message": "Clear current cached token"
+  },
+  "cloudSyncRevokeGrant": {
+    "message": "Revoke Google grant"
+  },
+  "cloudSyncRemovePermissions": {
+    "message": "Remove extension permissions"
+  },
+  "cloudSyncAuthDisconnectedNotice": {
+    "message": "Google Drive session stopped."
+  },
+  "cloudSyncTokenClearedNotice": {
+    "message": "Cleared cached Chrome Identity tokens."
+  },
+  "cloudSyncRevokeUnconfirmed": {
+    "message": "Remote revocation could not be confirmed. Review GPT-Voyager under your Google Account’s third-party connections."
+  },
+  "cloudSyncRevokedCacheUnconfirmed": {
+    "message": "Google confirmed revocation. Chrome could not confirm removal of the local token."
+  },
+  "cloudSyncCacheUnconfirmed": {
+    "message": "Chrome could not confirm removal of the current cached token."
+  },
+  "cloudSyncRemovalUnconfirmed": {
+    "message": "Chrome could not confirm removal of all Drive permissions. Check the extension’s site access."
+  },
+  "cloudSyncGrantRevokedNotice": {
+    "message": "Revoked Google OAuth grant and cleared local token cache."
+  },
+  "cloudSyncPermissionsRemovedNotice": {
+    "message": "Removed optional Google Drive extension permissions."
+  },
+  "cloudSyncBindingTitle": {
+    "message": "Confirm account pairing before cloud sync"
+  },
+  "cloudSyncBindingBody": {
+    "message": "Pair Google Drive ({driveUser}) with ChatGPT ({chatAccount} on {origin})? Current local data on this browser profile: {summary}."
+  },
+  "cloudSyncBindingConfirm": {
+    "message": "Confirm account pairing"
+  },
+  "cloudSyncBackupSectionTitle": {
+    "message": "Create cloud snapshot"
+  },
+  "cloudSyncBackupHelp": {
+    "message": "Uploads a verified full snapshot (folders, favorites, text pins, highlights, prompts, and syncable settings) as a new file in GPT-Voyager Backups."
+  },
+  "cloudSyncBackupButton": {
+    "message": "Back up to Google Drive now"
+  },
+  "cloudSyncShrinkageWarningTitle": {
+    "message": "Local data is empty or smaller than your last synced snapshot"
+  },
+  "cloudSyncShrinkageWarningBody": {
+    "message": "Uploading will only append a new snapshot (earlier cloud snapshots remain untouched), but please confirm this reduction is intentional: {details}"
+  },
+  "cloudSyncBackupConfirmShrinkage": {
+    "message": "Confirm and upload new snapshot"
+  },
+  "cloudSyncBackupSuccess": {
+    "message": "Cloud snapshot uploaded and verified (ID: {snapshotId})."
+  },
+  "cloudSyncUploadBusy": {
+    "message": "Another workbench is uploading to this account. Wait for it to finish."
+  },
+  "cloudSyncBackupReconciled": {
+    "message": "Recovered and verified previously interrupted upload (ID: {snapshotId}) without creating a duplicate file. Any edits made since that snapshot still need a new backup."
+  },
+  "cloudSyncSnapshotsSectionTitle": {
+    "message": "Cloud snapshots"
+  },
+  "cloudSyncRefreshSnapshots": {
+    "message": "Refresh list"
+  },
+  "cloudSyncSnapshotsEmpty": {
+    "message": "No cloud snapshots found for this ChatGPT account and host."
+  },
+  "cloudSyncMultipleBranchesWarning": {
+    "message": "Multiple concurrent backup heads ({count}) were created from different devices. Review timestamps and counts carefully and pick the exact snapshot ID to merge or replace."
+  },
+  "cloudSyncColSnapshotId": {
+    "message": "Snapshot"
+  },
+  "cloudSyncColTime": {
+    "message": "Exported"
+  },
+  "cloudSyncColSummary": {
+    "message": "Contents"
+  },
+  "cloudSyncColAction": {
+    "message": "Action"
+  },
+  "cloudSyncBadgeHead": {
+    "message": "Branch head"
+  },
+  "cloudSyncBadgeEmpty": {
+    "message": "Empty snapshot"
+  },
+  "cloudSyncInspectButton": {
+    "message": "Preview restore"
+  },
+  "cloudSyncPreviewHeading": {
+    "message": "Restore preview: {source}"
+  },
+  "cloudSyncFavoriteConflictsWarning": {
+    "message": "{count} favorited turn(s) exist in both local and snapshot with different saved text. Merge keeps the local version; Replace overwrites with the snapshot version."
+  },
+  "cloudSyncReplaceDiffTitle": {
+    "message": "Replace impact on selected categories: {removed} item(s) removed, {modified} modified, {notesCleared} note/instruction(s) cleared."
+  },
+  "cloudSyncDiffRemoved": {
+    "message": "Removed"
+  },
+  "cloudSyncDiffModified": {
+    "message": "Modified"
+  },
+  "cloudSyncDiffNoteCleared": {
+    "message": "Note cleared"
+  },
+  "cloudSyncReplaceConfirmCheckbox": {
+    "message": "I have reviewed the items to be removed, modified, or cleared, and want to replace the selected local categories."
+  },
+  "cloudSyncLegacySettingsPresence": {
+    "message": "This older snapshot can update saved preferences. Preferences it omitted and device-local Prompt Manager layout will be kept."
+  },
+  "cloudSyncSettingsCheckbox": {
+    "message": "Also restore extension settings ({toSet} updated, {toRemove} reset)"
+  },
+  "cloudSyncSettingsCustomFontSkipped": {
+    "message": "This device has no usable font that matches the snapshot. The related font settings are excluded from this restore."
+  },
+  "cloudSyncSettingsQuotaWarning": {
+    "message": "Extension settings exceed chrome.storage.sync quota ({reason}) and cannot be written to sync storage."
+  },
+  "cloudSyncRestoreSuccess": {
+    "message": "Data restore complete. {settingsNote}"
+  },
+  "cloudSyncSettingsStatusSkipped": {
+    "message": "Extension settings were kept unchanged."
+  },
+  "cloudSyncSettingsStatusApplied": {
+    "message": "Restored {written} extension setting(s)."
+  },
+  "cloudSyncSettingsStatusNoop": {
+    "message": "The extension settings eligible for restore need no changes."
+  },
+  "cloudSyncSettingsStatusFallback": {
+    "message": "Business data succeeded, but chrome.storage.sync failed ({error}); only local fallback settings were updated."
+  },
+  "cloudSyncSettingsStatusFailed": {
+    "message": "Business data succeeded, but extension settings could not be restored ({error})."
+  },
+  "cloudSyncRecoverySectionTitle": {
+    "message": "Local pre-restore safety snapshots"
+  },
+  "cloudSyncRecoveryHelp": {
+    "message": "Before every cloud merge or replace, GPT-Voyager saves a verified local copy here so you can preview-restore or download it offline."
+  },
+  "cloudSyncRecoveryEmpty": {
+    "message": "No local safety snapshots recorded for this account yet."
+  },
+  "cloudSyncRecoveryNeedsVerification": {
+    "message": "Attention: a previous restore was interrupted or could not roll back cleanly (categories: {sections}). Inspect your local data or restore from this pinned snapshot."
+  },
+  "cloudSyncRecoveryAckButton": {
+    "message": "Mark verified"
+  },
+  "cloudSyncRecoveryPreviewButton": {
+    "message": "Preview restore from copy"
+  },
+  "cloudSyncRecoveryDownloadButton": {
+    "message": "Download JSON"
+  },
+  "cloudSyncErrPermissionDenied": {
+    "message": "Google Drive permission was not granted."
+  },
+  "cloudSyncErrAuthFailed": {
+    "message": "Google Drive authentication failed or expired. Reconnect and try again."
+  },
+  "cloudSyncErrDriveIdentity": {
+    "message": "Google Drive account changed or could not be verified. Reconnect Google Drive."
+  },
+  "cloudSyncErrListIncomplete": {
+    "message": "Google Drive returned an incomplete file listing. Operation stopped to avoid missing newer snapshots."
+  },
+  "cloudSyncErrUploadFailed": {
+    "message": "Snapshot upload or server SHA-256 verification failed. Existing cloud snapshots were not modified."
+  },
+  "cloudSyncErrDownloadFailed": {
+    "message": "Snapshot download failed or failed integrity/schema validation. Local data was not modified."
+  },
+  "cloudSyncSummaryCompact": {
+    "message": "Folders {folders} ({refs} chats) · Stars {stars} · Pins {pins} · Highlights {highlights} · Prompts {prompts}"
+  },
+  "cloudSyncRecheckTab": {
+    "message": "Recheck tab"
   }
 }

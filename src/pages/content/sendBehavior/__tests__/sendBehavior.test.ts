@@ -87,6 +87,7 @@ function getTextNode(element: Element): Text {
 function createContentEditable(html: string): HTMLElement {
   const input = document.createElement('div');
   input.setAttribute('contenteditable', 'true');
+  input.id = 'prompt-textarea';
   input.innerHTML = html;
   document.body.append(input);
   return input;
@@ -201,6 +202,36 @@ describe('sendBehavior', () => {
     cleanup();
   });
 
+  it('leaves Enter in an unrelated prompt editor to its native handlers', async () => {
+    document.body.innerHTML = '<div id="gv-pm-panel"><textarea></textarea></div>';
+    const other = document.querySelector('textarea')!;
+    const cmd = mockExecCommand(() => true);
+    const cleanup = await (await import('../index')).startSendBehavior();
+    try {
+      expect(firePlainEnter(other).defaultPrevented).toBe(false);
+      expect(cmd).not.toHaveBeenCalled();
+    } finally { cleanup(); }
+  });
+
+  it('does not retry a send against newly typed text', async () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = '<form data-type="unified-composer"><textarea>first</textarea><button type="button" data-testid="send-button">Send</button></form>';
+    const input = document.querySelector('textarea')!;
+    const button = document.querySelector('button')!;
+    markElementVisible(button);
+    const sends: string[] = [];
+    button.onclick = () => { sends.push(input.value); input.value = ''; };
+    const cleanup = await (await import('../index')).startSendBehavior();
+    try {
+      fireCtrlEnter(input);
+      input.value = 'new unsent thought';
+      input.dispatchEvent(new Event('input'));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sends).toEqual(['first']);
+      expect(input.value).toBe('new unsent thought');
+    } finally { cleanup(); vi.useRealTimers(); }
+  });
+
   it('does not click any button when no known container is found', async () => {
     // Input is in an unknown container 鈥?no .text-input-field, chat-message, etc.
     const unknownDiv = document.createElement('div');
@@ -273,6 +304,7 @@ describe('sendBehavior', () => {
 
   it('inserts a textarea newline through execCommand when the browser command succeeds', async () => {
     const textarea = document.createElement('textarea');
+    textarea.id = 'prompt-textarea';
     textarea.value = 'hello';
     textarea.selectionStart = 2;
     textarea.selectionEnd = 4;
@@ -304,6 +336,7 @@ describe('sendBehavior', () => {
 
   it('falls back to direct textarea assignment when insertText execCommand fails', async () => {
     const textarea = document.createElement('textarea');
+    textarea.id = 'prompt-textarea';
     textarea.value = 'hello';
     textarea.selectionStart = 2;
     textarea.selectionEnd = 4;

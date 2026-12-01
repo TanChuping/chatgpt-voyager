@@ -827,6 +827,9 @@
   "starredHistory": {
     "message": "お気に入り履歴"
   },
+  "starDeleteHostFailed": {
+    "message": "スターを解除できませんでした。該当の会話を開いて再試行してください。未対応形式のデータは保持されます。"
+  },
   "viewStarredHistory": {
     "message": "お気に入りのメッセージ"
   },
@@ -1218,10 +1221,10 @@
     "message": "アイコンレールの切り替え"
   },
   "driveAutoAllow": {
-    "message": "Google Drive を自動許可"
+    "message": "ChatGPT 上の Google Drive ツールを自動許可"
   },
   "driveAutoAllowHint": {
-    "message": "ChatGPT の Google Drive ツール承認カードで「常に許可」を自動クリックします。ファイルのアップロードも対象です。初期設定はオフです。ページが動作中ならバックグラウンドタブでも機能します。"
+    "message": "ChatGPT チャット内の Google Drive コネクタ承認カードの「常に許可」のみを自動クリックします（拡張機能のクラウドバックアップとは無関係）。初期設定はオフです。"
   },
   "quotaRing_enable": {
     "message": "利用枠リングを表示"
@@ -1510,6 +1513,12 @@
   },
   "folderAsProject_setInstructions": {
     "message": "指示を設定"
+  },
+  "folderInstructionsChangedBeforeSave": {
+    "message": "編集中にフォルダーの指示が変更されました。下書きは保持されています。現在の指示を上書きするには、もう一度「保存」を選択してください。"
+  },
+  "folderInstructionsRemovedBeforeSave": {
+    "message": "このフォルダーは削除されました。エディターを閉じる前に下書きをコピーしてください。"
   },
   "folderAsProject_editInstructions": {
     "message": "指示を編集"
@@ -2009,6 +2018,12 @@
   "folder_import_corrupted_data": {
     "message": "フォルダーバックアップに無効なデータが含まれています。"
   },
+  "folderReadonlyBackup": {
+    "message": "保存済みのフォルダーを読み取れません。最後に読み取れるバックアップのコピーをダウンロードできます。"
+  },
+  "folderConcurrentEdit": {
+    "message": "別のタブで同じフォルダーデータが変更されました。このタブには編集内容が残っています。再読み込みする前にフォルダーをエクスポートしてください。"
+  },
   "folder_import_save_failed": {
     "message": "読み込んだフォルダーを保存できませんでした。拡張機能のストレージを確認して再試行してください。"
   },
@@ -2125,6 +2140,9 @@
   },
   "textHighlightCancel": {
     "message": "キャンセル"
+  },
+  "textHighlightEditConflict": {
+    "message": "このハイライトは別の場所で変更されました。下書きをコピーし、エディターを閉じてからハイライトを開き直してください。"
   },
   "textHighlightStorageError": {
     "message": "ハイライトを保存できませんでした。"
@@ -2266,5 +2284,269 @@
   },
   "transferClose": {
     "message": "閉じる"
+  },
+  "customWebsiteGrantAccess": {
+    "message": "サイトへのアクセスを許可"
+  },
+  "customWebsiteAccessGranted": {
+    "message": "この端末でサイトへのアクセスを許可しました。"
+  },
+  "customWebsiteReserved": {
+    "message": "Google API および OAuth ドメインはカスタムサイトとして追加できません。"
+  },
+  "cloudSyncSectionTitle": {
+    "message": "バックアップと同期"
+  },
+  "cloudSyncNavEntry": {
+    "message": "Google Drive クラウドバックアップ"
+  },
+  "cloudSyncTitle": {
+    "message": "Google Drive クラウドバックアップ"
+  },
+  "cloudSyncSubtitle": {
+    "message": "ご自身の Google Drive（drive.file スコープ）に追記型スナップショットを手動保存します。既存のクラウドファイルを上書きせず、バックグラウンドでも動作しません。"
+  },
+  "cloudSyncIncognitoBlocked": {
+    "message": "セッション間のアカウント混同を防ぐため、シークレット/プライベートウィンドウではクラウドバックアップは無効です。"
+  },
+  "cloudSyncBrowserUnsupported": {
+    "message": "chrome.identity による Google Drive 認証は Chrome Identity 対応の Chromium ブラウザでのみ利用できます。"
+  },
+  "cloudSyncOAuthUnconfiguredTitle": {
+    "message": "このビルドには Google OAuth クライアント ID が設定されていません"
+  },
+  "cloudSyncOAuthUnconfiguredBody": {
+    "message": "拡張機能 ID（{extensionId}）に紐づく GPT_VOYAGER_GOOGLE_OAUTH_CLIENT_ID を .env.local に設定し、再ビルドしてください。"
+  },
+  "cloudSyncUnpackedIdHint": {
+    "message": "ローカル拡張機能 ID（{extensionId}）が Chrome ウェブストア版 ID（{storeId}）と異なります。ローカル開発時に OAuth の item_id 不一致が出る場合は、{extensionId} 用のテストクライアント ID を .env.local に設定してください。"
+  },
+  "cloudSyncTargetTabLabel": {
+    "message": "接続中の ChatGPT タブ"
+  },
+  "cloudSyncAccountStatus": {
+    "message": "ChatGPT アカウント: {account}（ID {fingerprint} · {origin}）"
+  },
+  "cloudSyncAccountVerifiedFallback": {
+    "message": "確認済みセッション"
+  },
+  "cloudSyncLoginRequired": {
+    "message": "先に接続中のタブで ChatGPT にログインしてください。クラウドバックアップには確認済みの ChatGPT アカウント識別子が必要です。"
+  },
+  "cloudSyncTabsBusy": {
+    "message": "開いている他の ChatGPT タブに未保存のフォルダ編集があるか、再読み込みが必要です。編集を完了するか全 ChatGPT タブを更新してから再試行してください。"
+  },
+  "cloudSyncDriveSectionTitle": {
+    "message": "Google Drive 接続と権限"
+  },
+  "cloudSyncPermissionGrantedContinue": {
+    "message": "拡張機能へのアクセスを許可しました。Google Drive への接続ボタンをもう一度押してログインしてください。"
+  },
+  "cloudSyncConnectButton": {
+    "message": "Google Drive に接続"
+  },
+  "cloudSyncConnectedAs": {
+    "message": "Google Drive 接続中: {driveUser}"
+  },
+  "cloudSyncDisconnectSession": {
+    "message": "セッションを停止"
+  },
+  "cloudSyncClearTokenCache": {
+    "message": "現在のキャッシュ済みトークンを削除"
+  },
+  "cloudSyncRevokeGrant": {
+    "message": "Google の認可を取り消す"
+  },
+  "cloudSyncRemovePermissions": {
+    "message": "拡張機能の追加権限を削除"
+  },
+  "cloudSyncAuthDisconnectedNotice": {
+    "message": "Google Drive セッションを停止しました。"
+  },
+  "cloudSyncTokenClearedNotice": {
+    "message": "ブラウザにキャッシュされた認証トークンを削除しました。"
+  },
+  "cloudSyncRevokeUnconfirmed": {
+    "message": "Google の認可取り消しを確認できませんでした。Google アカウントのサードパーティとの接続で GPT-Voyager を確認してください。"
+  },
+  "cloudSyncRevokedCacheUnconfirmed": {
+    "message": "Google は認可を取り消しましたが、Chrome のローカルトークンの削除は確認できませんでした。"
+  },
+  "cloudSyncCacheUnconfirmed": {
+    "message": "Chrome で現在のキャッシュ済みトークンの削除を確認できませんでした。"
+  },
+  "cloudSyncRemovalUnconfirmed": {
+    "message": "Chrome で Drive のすべての権限の削除を確認できませんでした。拡張機能のサイトへのアクセスを確認してください。"
+  },
+  "cloudSyncGrantRevokedNotice": {
+    "message": "Google OAuth の認可を取り消し、ローカルトークンキャッシュを削除しました。"
+  },
+  "cloudSyncPermissionsRemovedNotice": {
+    "message": "Google Drive 用のオプション権限を削除しました。"
+  },
+  "cloudSyncBindingTitle": {
+    "message": "初回またはアカウント切り替え: ペアリングの確認"
+  },
+  "cloudSyncBindingBody": {
+    "message": "Google Drive（{driveUser}）と ChatGPT（{chatAccount} · {origin}）を紐づけますか？このブラウザプロファイルの現在のローカルデータ: {summary}。"
+  },
+  "cloudSyncBindingConfirm": {
+    "message": "このアカウントペアを確定"
+  },
+  "cloudSyncBackupSectionTitle": {
+    "message": "クラウドスナップショットを作成"
+  },
+  "cloudSyncBackupHelp": {
+    "message": "フォルダ、お気に入り、ピン留め、ハイライト、プロンプト、同期対象の設定を SHA-256 検証付きの新規ファイルとして GPT-Voyager Backups に保存します。"
+  },
+  "cloudSyncBackupButton": {
+    "message": "今すぐ Google Drive にバックアップ"
+  },
+  "cloudSyncShrinkageWarningTitle": {
+    "message": "ローカルデータが空であるか、前回の同期スナップショットより減少しています"
+  },
+  "cloudSyncShrinkageWarningBody": {
+    "message": "アップロードは新しいスナップショットを追加するのみ（既存のクラウド履歴は保持されます）ですが、この減少が意図通りか確認してください: {details}"
+  },
+  "cloudSyncBackupConfirmShrinkage": {
+    "message": "確認して新しいスナップショットをアップロード"
+  },
+  "cloudSyncBackupSuccess": {
+    "message": "クラウドスナップショットをアップロードし SHA-256 検証が完了しました（ID: {snapshotId}）。"
+  },
+  "cloudSyncUploadBusy": {
+    "message": "別の画面でこのアカウントにアップロード中です。完了するまでお待ちください。"
+  },
+  "cloudSyncBackupReconciled": {
+    "message": "前回中断されたアップロード（ID: {snapshotId}）を確認・復旧しました（重複ファイルは作成されていません）。 スナップショット作成後の編集は、もう一度バックアップしてください。"
+  },
+  "cloudSyncSnapshotsSectionTitle": {
+    "message": "クラウドスナップショット一覧"
+  },
+  "cloudSyncRefreshSnapshots": {
+    "message": "一覧を更新"
+  },
+  "cloudSyncSnapshotsEmpty": {
+    "message": "この ChatGPT アカウントとホストに対応するクラウドスナップショットはまだありません。"
+  },
+  "cloudSyncMultipleBranchesWarning": {
+    "message": "複数端末から {count} 件の並行ブランチ最新スナップショットが作成されています。日時と件数を確認し、復元するスナップショット ID を明示的に選択してください。"
+  },
+  "cloudSyncColSnapshotId": {
+    "message": "スナップショット"
+  },
+  "cloudSyncColTime": {
+    "message": "作成日時"
+  },
+  "cloudSyncColSummary": {
+    "message": "内容サマリー"
+  },
+  "cloudSyncColAction": {
+    "message": "操作"
+  },
+  "cloudSyncBadgeHead": {
+    "message": "ブランチ最新"
+  },
+  "cloudSyncBadgeEmpty": {
+    "message": "空のスナップショット"
+  },
+  "cloudSyncInspectButton": {
+    "message": "復元プレビュー"
+  },
+  "cloudSyncPreviewHeading": {
+    "message": "復元プレビュー: {source}"
+  },
+  "cloudSyncFavoriteConflictsWarning": {
+    "message": "{count} 件のお気に入りターンでローカルとスナップショットの保存テキストが異なります。「マージ」はローカルを保持し、「置換」はスナップショットで上書きします。"
+  },
+  "cloudSyncReplaceDiffTitle": {
+    "message": "選択カテゴリへの置換影響: 削除 {removed} 件・変更 {modified} 件・メモ/指示の消去 {notesCleared} 件。"
+  },
+  "cloudSyncDiffRemoved": {
+    "message": "削除"
+  },
+  "cloudSyncDiffModified": {
+    "message": "変更"
+  },
+  "cloudSyncDiffNoteCleared": {
+    "message": "メモ消去"
+  },
+  "cloudSyncReplaceConfirmCheckbox": {
+    "message": "削除・変更・メモ消去される項目を確認した上で、選択したローカルカテゴリを置換します。"
+  },
+  "cloudSyncLegacySettingsPresence": {
+    "message": "旧形式のスナップショットに含まれる設定を更新します。記録されていない設定と、この端末のプロンプトパネルの配置は保持されます。"
+  },
+  "cloudSyncSettingsCheckbox": {
+    "message": "拡張機能の設定も復元する（更新 {toSet} 件、リセット {toRemove} 件）"
+  },
+  "cloudSyncSettingsCustomFontSkipped": {
+    "message": "この端末にはスナップショットと一致する使用可能なフォントがないため、該当するフォント設定は復元対象から除外されます。"
+  },
+  "cloudSyncSettingsQuotaWarning": {
+    "message": "拡張機能設定が chrome.storage.sync のクォータ上限（{reason}）を超えているため書き込めません。"
+  },
+  "cloudSyncRestoreSuccess": {
+    "message": "データの復元が完了しました。{settingsNote}"
+  },
+  "cloudSyncSettingsStatusSkipped": {
+    "message": "拡張機能の設定は変更せず保持しました。"
+  },
+  "cloudSyncSettingsStatusApplied": {
+    "message": "{written} 件の拡張機能設定を復元しました。"
+  },
+  "cloudSyncSettingsStatusNoop": {
+    "message": "復元対象の拡張機能設定に変更は必要ありません。"
+  },
+  "cloudSyncSettingsStatusFallback": {
+    "message": "データは復元されましたが chrome.storage.sync への書き込みに失敗しました（{error}）。ローカルフォールバック設定のみ更新されました。"
+  },
+  "cloudSyncSettingsStatusFailed": {
+    "message": "データは復元されましたが、拡張機能設定の復元に失敗しました（{error}）。"
+  },
+  "cloudSyncRecoverySectionTitle": {
+    "message": "復元前のローカル自動安全スナップショット"
+  },
+  "cloudSyncRecoveryHelp": {
+    "message": "クラウドからのマージや置換の直前に検証済みローカルコピーを自動保存します。いつでもJSONダウンロードや復元プレビューが可能です。"
+  },
+  "cloudSyncRecoveryEmpty": {
+    "message": "このアカウントのローカル安全スナップショットはまだありません。"
+  },
+  "cloudSyncRecoveryNeedsVerification": {
+    "message": "注意: 前回の復元が中断されたか完全にロールバックできませんでした（対象カテゴリ: {sections}）。ローカルデータを確認するか、この保護されたコピーから復元してください。"
+  },
+  "cloudSyncRecoveryAckButton": {
+    "message": "確認済みにする"
+  },
+  "cloudSyncRecoveryPreviewButton": {
+    "message": "このコピーから復元プレビュー"
+  },
+  "cloudSyncRecoveryDownloadButton": {
+    "message": "JSON をダウンロード"
+  },
+  "cloudSyncErrPermissionDenied": {
+    "message": "Google Drive へのアクセス権限が許可されませんでした。"
+  },
+  "cloudSyncErrAuthFailed": {
+    "message": "Google Drive の認証に失敗したか有効期限が切れました。再接続してからやり直してください。"
+  },
+  "cloudSyncErrDriveIdentity": {
+    "message": "Google Drive アカウントが変更されたか確認できませんでした。再接続してください。"
+  },
+  "cloudSyncErrListIncomplete": {
+    "message": "Google Drive から不完全なファイル一覧が返されたため、最新スナップショットの見落としを防ぐため処理を中断しました。"
+  },
+  "cloudSyncErrUploadFailed": {
+    "message": "スナップショットのアップロードまたはサーバー SHA-256 検証に失敗しました。既存のクラウドスナップショットは変更されていません。"
+  },
+  "cloudSyncErrDownloadFailed": {
+    "message": "スナップショットのダウンロードまたは整合性・スキーマ検証に失敗しました。ローカルデータは変更されていません。"
+  },
+  "cloudSyncSummaryCompact": {
+    "message": "フォルダ {folders}（会話 {refs}）· お気に入り {stars} · ピン {pins} · ハイライト {highlights} · プロンプト {prompts}"
+  },
+  "cloudSyncRecheckTab": {
+    "message": "再検出"
   }
 }

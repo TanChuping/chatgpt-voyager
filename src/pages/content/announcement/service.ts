@@ -306,25 +306,25 @@ function fetchShared(force: boolean): Promise<RemoteAnnouncementFile | null> {
  */
 export function refreshSnapshot(force = false): Promise<AnnouncementSnapshot> {
   const generation = ++refreshGeneration;
+  // Reserve a forced fetch before yielding to the cache read. Later language
+  // or storage refreshes must join this feed even if caching it fails.
+  const requestedFeed = force ? fetchShared(true) : remoteRequest;
   const promise = (async (): Promise<AnnouncementSnapshot> => {
     const cache = await readCache();
-    const fresh = cache && !force && !remoteRequest && Date.now() - cache.fetchedAt < CACHE_TTL_MS;
-    let fetched = false;
+    const feed = requestedFeed ?? remoteRequest;
+    const fresh = cache && !feed && Date.now() - cache.fetchedAt < CACHE_TTL_MS;
     let payload: RemoteAnnouncementFile | null;
     let failed = lastFetchFailed;
     if (fresh) {
       payload = cache.payload;
     } else {
-      const remote = await fetchShared(force);
+      const remote = await (feed ?? fetchShared(false));
       failed = !remote;
-      fetched = !!remote;
       payload = remote ?? cache?.payload ?? null;
     }
     const snapshot = await evaluate(payload, failed);
     if (generation !== refreshGeneration && latestRefresh) {
-      // A newer language-only refresh must not discard a successful forced
-      // fetch. Re-evaluate the newest stored feed, never the older local copy.
-      return fetched ? refreshSnapshot() : latestRefresh;
+      return latestRefresh;
     }
     notify(snapshot);
     return snapshot;

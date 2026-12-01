@@ -18,6 +18,8 @@
 import { StorageKeys } from '@/core/types/common';
 import { isExtensionContextInvalidatedError } from '@/core/utils/extensionContext';
 
+import { canConfirmPageRoute, findActivePageScope } from '../shared/activePage';
+import { findChatInput } from '../chatInput';
 import { stripInstructionBlock } from '../folderProject/instructionBlock';
 import { setInputText } from '../utils/inputHelper';
 
@@ -45,15 +47,6 @@ const RESTORE_DELAY_MS = 500;
 /** Interval to check if a message was sent and clear draft (ms) */
 const SEND_CHECK_INTERVAL_MS = 1000;
 
-/** Selectors for finding the chat input */
-const INPUT_SELECTORS = [
-  'textarea[data-gv-plain-text-input="true"]',
-  'rich-textarea [contenteditable="true"]',
-  'div[contenteditable="true"][role="textbox"]',
-  '.input-area textarea',
-  'textarea[placeholder*="Ask"]',
-] as const;
-
 // ============================================================================
 // State
 // ============================================================================
@@ -63,9 +56,20 @@ let observer: MutationObserver | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let sendCheckTimer: ReturnType<typeof setInterval> | null = null;
 let urlCheckTimer: ReturnType<typeof setInterval> | null = null;
-let currentPath = '';
-let lastSavedContent = '';
+type DraftRecord = Record<string, unknown> & { content: string; timestamp?: number; path?: string };
+type DraftOwner = { path: string; observed?: DraftRecord | null };
+
+let currentDraft: DraftOwner = { path: '' };
+let storageTail: Promise<void> = Promise.resolve();
+let currentScope: Document | HTMLElement | null = null;
+let stagedInput: { input: HTMLElement; scope: Document | HTMLElement; content: string } | null = null;
+let restoringInput: HTMLElement | null = null;
+let pendingDraft: { owner: DraftOwner; content: string; input: HTMLElement } | null = null;
+let routeRevision = 0;
 let saveCount = 0;
+// An edited legacy row can lack a timestamp. Preserve that shape and remember
+// at most the five most recent such edits for this document's pruning pass.
+const recentUndated = new Map<string, { content: string; time: number }>();
 let storageListener:
   | ((changes: Record<string, chrome.storage.StorageChange>, areaName: string) => void)
   | null = null;
@@ -114,21 +118,6 @@ function getDraftStorageKey(path: string): string {
 }
 
 /**
- * Find the visible main chat input element.
- */
-function findChatInput(): HTMLElement | null {
-  for (const selector of INPUT_SELECTORS) {
-    const els = document.querySelectorAll(selector);
-    for (const el of Array.from(els)) {
-      if (el.getBoundingClientRect().height > 0) {
-        return el as HTMLElement;
-      }
-    }
-  }
-  return null;
-}
-
-/**
  * Get the text content of the chat input.
  */
 function getInputText(input: HTMLElement): string {
@@ -163,107 +152,119 @@ function isInputEffectivelyEmpty(input: HTMLElement): boolean {
 // Draft Storage Operations
 // ============================================================================
 
-/**
- * Save a draft for the current conversation.
- */
-function saveDraft(path: string, content: string): void {
-  const sanitizedContent = stripInstructionBlock(content).trim();
+/** Queue reads and mutations from this document in the order they were requested.
+ * Clearing and pruning wait for Chrome's completion callback before the next write. */
+function inDraftOrder<T>(operation: () => Promise<T>): Promise<T> {
+  const task = storageTail.then(operation);
+  storageTail = task.then(() => {}, () => {});
+  return task;
+}
 
-  if (!sanitizedContent) {
-    // Remove draft if content is empty
-    removeDraft(path);
-    return;
-  }
-
-  const key = getDraftStorageKey(path);
-  const data = {
-    content: sanitizedContent,
-    timestamp: Date.now(),
-    path,
-  };
-
-  try {
-    chrome.storage?.local?.set({ [key]: data }, () => {
-      if (chrome.runtime.lastError) {
-        console.warn(LOG_PREFIX, 'Failed to save draft:', chrome.runtime.lastError.message);
-        return;
-      }
-      lastSavedContent = sanitizedContent;
-      // Prune old drafts periodically (not every save)
-      saveCount++;
-      if (saveCount % PRUNE_EVERY_N_SAVES === 0) {
-        pruneOldDrafts();
-      }
+function storageResult<T>(run: (done: (result: T) => void) => void): Promise<T> {
+  return new Promise((resolve, reject) => {
+    run(result => {
+      const error = chrome.runtime.lastError;
+      if (error) reject(new Error(error.message));
+      else resolve(result);
     });
-  } catch (error) {
-    if (isExtensionContextInvalidatedError(error)) return;
-    console.warn(LOG_PREFIX, 'Failed to save draft:', error);
-  }
-}
-
-/**
- * Remove a draft for a given path.
- */
-function removeDraft(path: string): void {
-  const key = getDraftStorageKey(path);
-  try {
-    chrome.storage?.local?.remove(key);
-    lastSavedContent = '';
-  } catch (error) {
-    if (isExtensionContextInvalidatedError(error)) return;
-    console.warn(LOG_PREFIX, 'Failed to remove draft:', error);
-  }
-}
-
-/**
- * Load a draft for a given path.
- */
-async function loadDraft(path: string): Promise<string | null> {
-  const key = getDraftStorageKey(path);
-  return new Promise((resolve) => {
-    try {
-      chrome.storage?.local?.get(key, (result) => {
-        const data = result?.[key] as { content?: string } | undefined;
-        resolve(data?.content ?? null);
-      });
-    } catch (error) {
-      if (isExtensionContextInvalidatedError(error)) {
-        resolve(null);
-        return;
-      }
-      console.warn(LOG_PREFIX, 'Failed to load draft:', error);
-      resolve(null);
-    }
   });
 }
 
-/**
- * Prune old drafts to keep storage usage bounded.
- */
-function pruneOldDrafts(): void {
-  try {
-    chrome.storage?.local?.get(null, (items) => {
-      if (chrome.runtime.lastError) return;
+function readRows(keys: string | string[] | null): Promise<Record<string, unknown>> {
+  return storageResult(done => chrome.storage.local.get(keys, done));
+}
 
-      const draftEntries: { key: string; timestamp: number }[] = [];
-      for (const [key, value] of Object.entries(items)) {
-        if (key.startsWith(DRAFT_STORAGE_PREFIX) && value && typeof value === 'object') {
-          const entry = value as { timestamp?: number };
-          draftEntries.push({ key, timestamp: entry.timestamp ?? 0 });
-        }
+function reportStorageFailure(error: unknown): void {
+  if (!isExtensionContextInvalidatedError(error)) console.warn(LOG_PREFIX, 'Draft storage failed:', error);
+}
+
+function isDraftRecord(value: unknown, key: string): value is DraftRecord {
+  if (!key.startsWith(DRAFT_STORAGE_PREFIX + '/') || !value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.content === 'string' &&
+    (!('path' in row) || typeof row.path === 'string' && key === getDraftStorageKey(row.path)) &&
+    (!('timestamp' in row) || typeof row.timestamp === 'number' && Number.isFinite(row.timestamp));
+}
+
+function sameRecord(a: unknown, b: DraftRecord): boolean {
+  // chrome.storage.local supplies JSON data. Also retain a row whose metadata
+  // changed while a clear/prune was waiting, even if its text stayed the same.
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function saveDraft(owner: DraftOwner, content: string): void {
+  const sanitized = stripInstructionBlock(content).trim();
+  if (!sanitized) {
+    removeDraft(owner);
+    return;
+  }
+  void inDraftOrder(async () => {
+    const key = getDraftStorageKey(owner.path);
+    const current = (await readRows(key))[key];
+    if (current !== undefined && !isDraftRecord(current, key)) return;
+    if (owner.observed !== undefined && current?.content !== owner.observed?.content) return;
+
+    const data: DraftRecord = current
+      ? { ...current, content: sanitized }
+      : { content: sanitized, path: owner.path, timestamp: Date.now() };
+    if (current && 'timestamp' in current) data.timestamp = Date.now();
+    await storageResult<void>(done => chrome.storage.local.set({ [key]: data }, done));
+    owner.observed = data;
+    recentUndated.delete(key);
+    if (data.timestamp === undefined) {
+      recentUndated.set(key, { content: sanitized, time: Date.now() });
+      for (const oldest of recentUndated.keys()) {
+        if (recentUndated.size <= MAX_DRAFTS) break;
+        recentUndated.delete(oldest);
       }
+    }
+    if (++saveCount % PRUNE_EVERY_N_SAVES === 0) await pruneOldDrafts();
+  }).catch(reportStorageFailure);
+}
 
-      if (draftEntries.length <= MAX_DRAFTS) return;
+function removeDraft(owner: DraftOwner): void {
+  void inDraftOrder(async () => {
+    const key = getDraftStorageKey(owner.path);
+    const current = (await readRows(key))[key];
+    if (!owner.observed || !isDraftRecord(current, key) || !sameRecord(current, owner.observed)) return;
+    await storageResult<void>(done => chrome.storage.local.remove(key, done));
+    owner.observed = null;
+    recentUndated.delete(key);
+  }).catch(reportStorageFailure);
+}
 
-      // Sort by timestamp ascending (oldest first)
-      draftEntries.sort((a, b) => a.timestamp - b.timestamp);
-
-      const toRemove = draftEntries.slice(0, draftEntries.length - MAX_DRAFTS).map((e) => e.key);
-      chrome.storage?.local?.remove(toRemove);
+async function loadDraft(owner: DraftOwner): Promise<string | null> {
+  try {
+    return await inDraftOrder(async () => {
+      const key = getDraftStorageKey(owner.path);
+      const raw = (await readRows(key))[key];
+      if (raw === undefined) owner.observed = null;
+      if (isDraftRecord(raw, key)) owner.observed = raw;
+      // Preserve the historical read contract independently of write ownership.
+      return raw && typeof raw === 'object' && 'content' in raw && typeof raw.content === 'string'
+        ? raw.content : null;
     });
   } catch (error) {
-    if (isExtensionContextInvalidatedError(error)) return;
+    reportStorageFailure(error);
+    return null;
   }
+}
+
+async function pruneOldDrafts(): Promise<void> {
+  const items = await readRows(null);
+  const known = Object.entries(items).filter((entry): entry is [string, DraftRecord] =>
+    isDraftRecord(entry[1], entry[0]));
+  if (known.length <= MAX_DRAFTS) return;
+  const lastEdit = ([key, row]: [string, DraftRecord]): number => {
+    if (row.timestamp !== undefined) return row.timestamp;
+    const recent = recentUndated.get(key);
+    return recent?.content === row.content ? recent.time : 0;
+  };
+  known.sort((a, b) => lastEdit(a) - lastEdit(b));
+  const oldest = known.slice(0, known.length - MAX_DRAFTS);
+  const latest = await readRows(oldest.map(([key]) => key));
+  const keys = oldest.filter(([key, row]) => sameRecord(latest[key], row)).map(([key]) => key);
+  if (keys.length) await storageResult<void>(done => chrome.storage.local.remove(keys, done));
 }
 
 // ============================================================================
@@ -273,23 +274,29 @@ function pruneOldDrafts(): void {
 /**
  * Handle input changes with debounce.
  */
-function handleInputChange(): void {
+function flushPendingDraft(): void {
   if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  const draft = pendingDraft;
+  pendingDraft = null;
+  if (!draft) return;
+  // A native send can clear the same editor without an input event.
+  const sent = draft.owner === currentDraft && isConfirmedPage() &&
+    currentScope?.contains(draft.input) && attachedInput === draft.input && isInputEffectivelyEmpty(draft.input);
+  saveDraft(draft.owner, sent ? '' : draft.content);
+}
 
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    if (!started || !isEnabled) return;
-    const input = findChatInput();
-    if (!input) return;
+function isConfirmedPage(): boolean {
+  return currentScope !== null && currentDraft.path === getConversationPath() && findActivePageScope() === currentScope;
+}
 
-    const content = stripInstructionBlock(getInputText(input)).trim();
-    const path = getConversationPath();
-
-    // Only save if content actually changed
-    if (content === lastSavedContent) return;
-
-    saveDraft(path, content);
-  }, SAVE_DEBOUNCE_MS);
+function queueDraft(input: HTMLElement, content: string): void {
+  if (pendingDraft && pendingDraft.owner !== currentDraft) flushPendingDraft();
+  if (saveTimer) clearTimeout(saveTimer);
+  routeRevision++;
+  hasRestoredForCurrentPath = true;
+  pendingDraft = { owner: currentDraft, input, content };
+  saveTimer = setTimeout(flushPendingDraft, SAVE_DEBOUNCE_MS);
 }
 
 /**
@@ -300,7 +307,20 @@ function attachInputListener(input: HTMLElement): void {
 
   detachInputListener();
 
-  inputListener = () => handleInputChange();
+  inputListener = () => {
+    if (input === restoringInput) return;
+    const scope = findActivePageScope();
+    if (!scope?.contains(input)) return;
+    reconcilePage(lifecycleGeneration, scope);
+    const content = getInputText(input);
+    if (scope === currentScope) {
+      // A late positive input still belongs to the confirmed old shell.
+      // An empty editor during a partial transition cannot prove a send.
+      if (currentDraft.path === getConversationPath() || content.trim()) queueDraft(input, content);
+    } else {
+      stagedInput = { input, scope, content };
+    }
+  };
   input.addEventListener('input', inputListener, { capture: true });
   attachedInput = input;
 }
@@ -327,23 +347,30 @@ function detachInputListener(): void {
 function startSendDetection(generation: number): void {
   if (sendCheckTimer) return;
 
+  let previousPath = getConversationPath();
+  let previousInput: HTMLElement | null = null;
   let wasNonEmpty = false;
 
   sendCheckTimer = setInterval(() => {
     if (!isActiveGeneration(generation) || !isEnabled) return;
+    if (!isConfirmedPage()) {
+      previousInput = null;
+      wasNonEmpty = false;
+      return;
+    }
     const input = findChatInput();
-    if (!input) return;
+    if (!input || !currentScope?.contains(input)) return;
 
     const empty = isInputEffectivelyEmpty(input);
 
-    if (wasNonEmpty && empty) {
+    const path = getConversationPath();
+    if (previousPath === path && previousInput === input && wasNonEmpty && empty) {
       // Input went from non-empty to empty 鈥?message was likely sent
-      const path = getConversationPath();
-      removeDraft(path);
-      wasNonEmpty = false;
-    } else if (!empty) {
-      wasNonEmpty = true;
+      removeDraft(currentDraft);
     }
+    wasNonEmpty = !empty;
+    previousInput = input;
+    previousPath = path;
   }, SEND_CHECK_INTERVAL_MS);
 }
 
@@ -365,11 +392,14 @@ function stopSendDetection(): void {
  * Attempt to restore a draft for the current conversation.
  */
 async function restoreDraft(generation: number): Promise<void> {
-  const path = getConversationPath();
-  if (hasRestoredForCurrentPath && path === currentPath) return;
+  if (!isConfirmedPage() || hasRestoredForCurrentPath) return;
+  const path = currentDraft.path;
 
-  const savedContent = await loadDraft(path);
-  if (!isActiveGeneration(generation) || !isEnabled) return;
+  const revision = routeRevision;
+  const isCurrent = () => isActiveGeneration(generation) && isEnabled &&
+    revision === routeRevision && path === currentDraft.path && isConfirmedPage();
+  const savedContent = await loadDraft(currentDraft);
+  if (!isCurrent()) return;
   const content = savedContent ? stripInstructionBlock(savedContent).trim() : null;
   if (!content) {
     hasRestoredForCurrentPath = true;
@@ -378,12 +408,16 @@ async function restoreDraft(generation: number): Promise<void> {
 
   // Wait for the input to be available
   const tryRestore = (attempts: number) => {
-    if (!isActiveGeneration(generation) || !isEnabled) return;
+    if (!isCurrent()) return;
     const input = findChatInput();
     if (input && isInputEffectivelyEmpty(input)) {
-      setInputText(input, content);
-      lastSavedContent = content;
-      hasRestoredForCurrentPath = true;
+      restoringInput = input;
+      try {
+        setInputText(input, content);
+        hasRestoredForCurrentPath = true;
+      } finally {
+        restoringInput = null;
+      }
       return;
     }
 
@@ -408,31 +442,27 @@ async function restoreDraft(generation: number): Promise<void> {
 /**
  * Watch for URL changes (SPA navigation) and restore drafts.
  */
+function reconcilePage(generation: number, scope = findActivePageScope()): void {
+  const path = getConversationPath();
+  if (!scope || (path === currentDraft.path && scope === currentScope)) return;
+  if (!canConfirmPageRoute(currentScope, scope, path !== currentDraft.path)) return;
+  flushPendingDraft();
+  currentDraft = { path };
+  currentScope = scope;
+  routeRevision++;
+  hasRestoredForCurrentPath = false;
+  const staged = stagedInput;
+  stagedInput = null;
+  if (staged?.scope === scope && scope.contains(staged.input)) {
+    queueDraft(staged.input, staged.content);
+  }
+  scheduleLifecycleTimer(generation, () => void restoreDraft(generation), RESTORE_DELAY_MS);
+}
+
 function startUrlWatcher(generation: number): void {
   if (urlCheckTimer) return;
-
-  currentPath = getConversationPath();
-
   urlCheckTimer = setInterval(() => {
-    if (!isActiveGeneration(generation) || !isEnabled) return;
-    const newPath = getConversationPath();
-    if (newPath !== currentPath) {
-      // Save current draft before navigation (in case debounce hasn't fired)
-      const input = findChatInput();
-      if (input) {
-        const content = stripInstructionBlock(getInputText(input)).trim();
-        if (content && content !== lastSavedContent) {
-          saveDraft(currentPath, content);
-        }
-      }
-
-      currentPath = newPath;
-      lastSavedContent = '';
-      hasRestoredForCurrentPath = false;
-
-      // Restore draft for the new page after a short delay
-      scheduleLifecycleTimer(generation, () => void restoreDraft(generation), RESTORE_DELAY_MS);
-    }
+    if (isActiveGeneration(generation) && isEnabled) reconcilePage(generation);
   }, 500);
 }
 
@@ -458,6 +488,7 @@ function setupObserver(generation: number): void {
 
   observer = new MutationObserver(() => {
     if (!isActiveGeneration(generation) || !isEnabled) return;
+    reconcilePage(generation);
     const input = findChatInput();
     if (input) {
       attachInputListener(input);
@@ -467,6 +498,7 @@ function setupObserver(generation: number): void {
   observer.observe(document.body, {
     childList: true,
     subtree: true,
+    attributeFilter: ['data-app-shell-active-page'],
   });
 }
 
@@ -491,8 +523,9 @@ function enableFeature(generation: number): void {
   if (!isActiveGeneration(generation) || isEnabled) return;
 
   isEnabled = true;
-  currentPath = getConversationPath();
-  lastSavedContent = '';
+  currentScope = findActivePageScope();
+  currentDraft = { path: getConversationPath() };
+  routeRevision++;
   hasRestoredForCurrentPath = false;
 
   // Attach to existing input
@@ -514,11 +547,10 @@ function enableFeature(generation: number): void {
  */
 function disableFeature(): void {
   isEnabled = false;
-
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
+  routeRevision++;
+  flushPendingDraft();
+  currentScope = null;
+  stagedInput = null;
 
   detachInputListener();
   disconnectObserver();

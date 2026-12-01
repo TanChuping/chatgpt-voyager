@@ -172,6 +172,7 @@ export const StorageKeys = {
   // Message timestamps
   GV_SHOW_MESSAGE_TIMESTAMPS: 'gvShowMessageTimestamps',
   GV_MESSAGE_TIMESTAMPS: 'gvMessageTimestamps',
+  GV_SCOPED_TIMESTAMPS_FOR_LEGACY: 'gvScopedTimestampsForLegacyV1',
 
   // Popup section order
   GV_POPUP_SECTION_ORDER: 'gvPopupSectionOrder',

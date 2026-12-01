@@ -1,16 +1,23 @@
+import { matchingStarSources } from '../content/timeline/starredLookup';
+import { updatePlainTextRecovery } from './plainTextRecovery';
 /* Background service worker for GPT-Voyager. */
 import browser from 'webextension-polyfill';
 
+import { StorageFactory } from '@/core/services/StorageService';
 import { StorageKeys } from '@/core/types/common';
+import { buildConversationIdFromUrl, isSameStarConversation } from '@/core/utils/conversationIdentity';
 import { isFirefox } from '@/core/utils/browser';
 import { canonicalJson, isTransferStarredData } from '@/features/localTransfer/model';
 import { LOCAL_TRANSFER_STAR_REVISION } from '@/features/localTransfer/starRevision';
 import type { ForkNode, ForkNodesData } from '@/pages/content/fork/forkTypes';
+import { isTimestampEdit, queueTimestampEdits } from '@/pages/content/timestamp/timestampStore';
 import type { StarredMessage, StarredMessagesData } from '@/pages/content/timeline/starredTypes';
 import { getTranslation } from '@/utils/i18n';
 
 import { appendDriveApprovalRecord } from './driveApprovalLog';
+import { normalizeCustomWebsiteRegistrationDomains } from './customWebsiteDomains';
 import { createSettingsSurfaceOpener } from './openSettingsSurface';
+import { queueTimelineHierarchyEdit } from './timelineHierarchyEdit';
 
 const CUSTOM_CONTENT_SCRIPT_ID = 'gv-custom-content-script';
 const CUSTOM_WEBSITE_KEY = StorageKeys.PROMPT_CUSTOM_WEBSITES;
@@ -229,15 +236,6 @@ function toRelativeExtensionPath(resource: string): string {
   return resource.replace(/^\/+/, '');
 }
 
-function extractDomainsFromOrigins(origins?: string[]): string[] {
-  if (!Array.isArray(origins)) return [];
-  const domains = origins
-    .map(patternToDomain)
-    .filter((d): d is string => !!d)
-    .filter((d) => !MANIFEST_DEFAULT_DOMAINS.has(d));
-  return Array.from(new Set(domains));
-}
-
 async function filterGrantedOrigins(patterns: string[]): Promise<string[]> {
   const granted: string[] = [];
 
@@ -253,22 +251,25 @@ async function filterGrantedOrigins(patterns: string[]): Promise<string[]> {
   return granted;
 }
 
-async function syncCustomContentScripts(domains?: string[]): Promise<void> {
+async function syncCustomContentScripts(): Promise<void> {
   if (!chrome.scripting?.registerContentScripts) return;
 
   const manifestContentScript = chrome.runtime.getManifest().content_scripts?.[0];
   if (!manifestContentScript) return;
 
   const domainList =
-    domains ??
     (
       await chrome.storage.sync.get({
         [CUSTOM_WEBSITE_KEY]: [],
       })
     )[CUSTOM_WEBSITE_KEY];
 
+  const filteredDomains = normalizeCustomWebsiteRegistrationDomains(
+    domainList,
+    MANIFEST_DEFAULT_DOMAINS,
+  );
   const matchPatterns = Array.from(
-    new Set((Array.isArray(domainList) ? domainList : []).flatMap(toMatchPatterns).filter(Boolean)),
+    new Set(filteredDomains.flatMap(toMatchPatterns).filter(Boolean)),
   );
   const grantedMatches = await filterGrantedOrigins(matchPatterns);
 
@@ -311,42 +312,22 @@ async function syncCustomContentScripts(domains?: string[]): Promise<void> {
   }
 }
 
-void syncCustomContentScripts();
+// Grant notifications and storage changes may arrive in either order. Always
+// read the latest allowlist when our turn comes; one registration at a time.
+let registrationTask: Promise<void> = Promise.resolve();
+function scheduleCustomRegistration(): void {
+  registrationTask = registrationTask.then(() => syncCustomContentScripts()).catch((error) => {
+    console.warn('[Background] Custom website registration failed:', error);
+  });
+}
+scheduleCustomRegistration();
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== 'sync') return;
-  if (Object.prototype.hasOwnProperty.call(changes, CUSTOM_WEBSITE_KEY)) {
-    const newValue = changes[CUSTOM_WEBSITE_KEY]?.newValue;
-    const domains = Array.isArray(newValue) ? newValue : [];
-    void syncCustomContentScripts(domains);
-  }
+  if (areaName === 'sync' && Object.hasOwn(changes, CUSTOM_WEBSITE_KEY)) scheduleCustomRegistration();
 });
-
-chrome.permissions.onAdded.addListener(({ origins }) => {
-  const domains = extractDomainsFromOrigins(origins);
-  if (domains.length) {
-    void browser.storage.sync
-      .get({ [CUSTOM_WEBSITE_KEY]: [] })
-      .then((current) => {
-        const existing = Array.isArray(current[CUSTOM_WEBSITE_KEY])
-          ? current[CUSTOM_WEBSITE_KEY]
-          : [];
-        const merged = Array.from(new Set([...existing, ...domains]));
-        if (merged.length !== existing.length) {
-          return browser.storage.sync.set({ [CUSTOM_WEBSITE_KEY]: merged });
-        }
-      })
-      .catch((error) => {
-        console.warn('[Background] Failed to persist domains from permissions.onAdded:', error);
-      });
-  }
-
-  void syncCustomContentScripts();
-});
-
-chrome.permissions.onRemoved.addListener(() => {
-  void syncCustomContentScripts();
-});
+// Permission events only refresh registrations. Only explicit popup actions edit the list.
+chrome.permissions.onAdded.addListener(scheduleCustomRegistration);
+chrome.permissions.onRemoved.addListener(scheduleCustomRegistration);
 
 class StarredMessagesManager {
   private operationQueue: Promise<unknown> = Promise.resolve();
@@ -358,14 +339,13 @@ class StarredMessagesManager {
   }
 
   private async getFromStorage(): Promise<StarredMessagesData> {
-    try {
-      const result = await chrome.storage.local.get([StorageKeys.TIMELINE_STARRED_MESSAGES]);
-      const starred = result[StorageKeys.TIMELINE_STARRED_MESSAGES];
-      return isStarredMessagesData(starred) ? starred : { messages: {} };
-    } catch (error) {
-      console.error('[Background] Failed to get starred messages:', error);
-      return { messages: {} };
+    const key = StorageKeys.TIMELINE_STARRED_MESSAGES;
+    const value = (await chrome.storage.local.get([key]))[key];
+    if (value === undefined) return { messages: {} };
+    if (!isStarredMessagesData(value) || Array.isArray(value.messages)) {
+      throw new Error('invalid_stored_starred_messages');
     }
+    return value;
   }
 
   private async saveToStorage(data: StarredMessagesData): Promise<void> {
@@ -426,21 +406,28 @@ class StarredMessagesManager {
     });
   }
 
-  async removeStarredMessage(conversationId: string, turnId: string): Promise<boolean> {
+  async removeStarredMessage(conversationId: string, turnId: string, conversationUrl?: string, sources?: unknown): Promise<boolean> {
     return this.serialize(async () => {
       const data = await this.getFromStorage();
-      if (!data.messages[conversationId]) return false;
-
-      const initialLength = data.messages[conversationId].length;
-      data.messages[conversationId] = data.messages[conversationId].filter(
-        (m) => m.turnId !== turnId,
-      );
-
-      if (data.messages[conversationId].length === initialLength) return false;
-      if (data.messages[conversationId].length === 0) delete data.messages[conversationId];
-
-      await this.saveToStorage(data);
-      return true;
+      if (sources !== undefined && (!conversationUrl ||
+          canonicalJson(sources) !== canonicalJson(matchingStarSources(data, conversationId, conversationUrl, turnId)))) {
+        throw new Error('star_sources_changed');
+      }
+      let removed = false;
+      for (const [bucket, entries] of Object.entries(data.messages)) {
+        const keep = entries.filter((entry) => {
+          if (entry?.turnId !== turnId) return true;
+          if (!conversationUrl) return bucket !== conversationId;
+          if (!entry.conversationUrl) return bucket !== conversationId;
+          return !isSameStarConversation(entry.conversationUrl, conversationUrl);
+        });
+        if (keep.length === entries.length) continue;
+        removed = true;
+        if (keep.length) data.messages[bucket] = keep;
+        else delete data.messages[bucket];
+      }
+      if (removed) await this.saveToStorage(data);
+      return removed;
     });
   }
 
@@ -458,47 +445,7 @@ class StarredMessagesManager {
     return messages.some((m) => m.turnId === turnId);
   }
 
-  async reconcileConversationIds(
-    targetConversationId: string,
-    sourceConversationIds: string[],
-    conversationUrl?: string,
-  ): Promise<StarredMessage[]> {
-    return this.serialize(async () => {
-      const data = await this.getFromStorage();
-      const uniqueConversationIds = Array.from(
-        new Set([targetConversationId, ...sourceConversationIds]),
-      ).filter(Boolean);
-      const mergedMessages = new Map<string, StarredMessage>();
 
-      for (const conversationId of uniqueConversationIds) {
-        const messages = data.messages[conversationId] || [];
-        for (const message of messages) {
-          const normalizedMessage: StarredMessage = {
-            ...message,
-            conversationId: targetConversationId,
-            conversationUrl: conversationUrl || message.conversationUrl,
-          };
-          const existing = mergedMessages.get(message.turnId);
-          if (!existing || normalizedMessage.starredAt >= existing.starredAt) {
-            mergedMessages.set(message.turnId, normalizedMessage);
-          }
-        }
-      }
-
-      if (mergedMessages.size > 0) {
-        data.messages[targetConversationId] = Array.from(mergedMessages.values());
-      } else {
-        delete data.messages[targetConversationId];
-      }
-
-      for (const conversationId of uniqueConversationIds) {
-        if (conversationId !== targetConversationId) delete data.messages[conversationId];
-      }
-
-      await this.saveToStorage(data);
-      return data.messages[targetConversationId] || [];
-    });
-  }
 }
 
 class ForkNodesManager {
@@ -621,9 +568,40 @@ const openSettingsSurface = createSettingsSurfaceOpener({
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     try {
+      if (message?.type === 'gv.plainTextRecovery.change') {
+        if (sender.id !== chrome.runtime.id || sender.frameId !== 0 ||
+            typeof sender.tab?.id !== 'number' || !normalizeChatGptUrl(sender.url)) {
+          throw new Error('invalid_plain_text_recovery_sender');
+        }
+        sendResponse({ ok: await updatePlainTextRecovery(message.payload) });
+        return;
+      }
       if (message?.type === 'gv.driveApproval.record') {
         if (!normalizeChatGptUrl(sender.url)) throw new Error('invalid_drive_approval_sender');
         await appendDriveApprovalRecord(message.payload);
+        sendResponse({ ok: true });
+        return;
+      }
+      if (message?.type === 'gv.timestamp.edit') {
+        const url = normalizeChatGptUrl(sender.url);
+        if (!url || sender.id !== chrome.runtime.id || sender.frameId !== 0 || !sender.tab) {
+          throw new Error('invalid_timestamp_sender');
+        }
+        const edits: unknown = message.payload;
+        if (!Array.isArray(edits) || !edits.every(isTimestampEdit) ||
+            edits.some(edit => edit.conversationId !== buildConversationIdFromUrl(url))) {
+          throw new Error('invalid_timestamp_edit');
+        }
+        await queueTimestampEdits(StorageFactory.create('local'), edits);
+        sendResponse({ ok: true });
+        return;
+      }
+      if (message?.type === 'gv.timeline.editHierarchy') {
+        const url = normalizeChatGptUrl(sender.url);
+        if (!url || sender.id !== chrome.runtime.id || sender.frameId !== 0 || !sender.tab) {
+          throw new Error('invalid_hierarchy_sender');
+        }
+        await queueTimelineHierarchyEdit(url, message.payload);
         sendResponse({ ok: true });
         return;
       }
@@ -660,6 +638,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               removed: await starredMessagesManager.removeStarredMessage(
                 message.payload.conversationId,
                 message.payload.turnId,
+                message.payload.conversationUrl,
+                message.payload.sources,
               ),
             });
             return;
@@ -680,20 +660,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               isStarred: await starredMessagesManager.isMessageStarred(
                 message.payload.conversationId,
                 message.payload.turnId,
-              ),
-            });
-            return;
-          case 'gv.starred.reconcileConversationIds':
-            sendResponse({
-              ok: true,
-              messages: await starredMessagesManager.reconcileConversationIds(
-                message.payload.targetConversationId,
-                Array.isArray(message.payload.sourceConversationIds)
-                  ? message.payload.sourceConversationIds
-                  : [],
-                typeof message.payload.conversationUrl === 'string'
-                  ? message.payload.conversationUrl
-                  : undefined,
               ),
             });
             return;

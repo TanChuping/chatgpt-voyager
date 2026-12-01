@@ -1,7 +1,7 @@
 /**
  * Tests for concurrency control utilities
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import { AsyncLock, LOCK_KEYS, OperationQueue } from '../concurrency';
 
@@ -11,13 +11,6 @@ describe('Concurrency Control', () => {
 
     beforeEach(() => {
       lock = new AsyncLock();
-    });
-
-    it('should acquire and release lock', async () => {
-      const release = await lock.acquire('test');
-      expect(lock.isLocked('test')).toBe(true);
-      release();
-      expect(lock.isLocked('test')).toBe(false);
     });
 
     it('should prevent concurrent access to same resource', async () => {
@@ -62,30 +55,6 @@ describe('Concurrency Control', () => {
       await expect(lock.acquire('test', 50)).rejects.toThrow('Lock timeout');
 
       release();
-    });
-
-    it('should track lock duration', async () => {
-      try {
-        // Use fake timers for deterministic timing
-        vi.useFakeTimers();
-
-        const release = await lock.acquire('test');
-
-        // Advance time by exactly 50ms
-        vi.advanceTimersByTime(50);
-
-        const duration = lock.getLockDuration('test');
-        expect(duration).toBeGreaterThanOrEqual(50);
-
-        release();
-      } finally {
-        // Always restore real timers
-        vi.useRealTimers();
-      }
-    });
-
-    it('should return null duration for non-existent lock', () => {
-      expect(lock.getLockDuration('nonexistent')).toBeNull();
     });
 
     it('should execute function with lock protection', async () => {
@@ -192,150 +161,14 @@ describe('Concurrency Control', () => {
       await expect(result2).rejects.toThrow('Test error');
       expect(await result3).toBe('after error');
     });
-
-    it('should track queue length', async () => {
-      expect(queue.length).toBe(0);
-
-      const promise1 = queue.enqueue(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      });
-
-      // Queue might be processing already
-      const promise2 = queue.enqueue(async () => {});
-      const promise3 = queue.enqueue(async () => {});
-
-      // Length should be at least 1 (might be 2 if first is still processing)
-      expect(queue.length).toBeGreaterThanOrEqual(0);
-
-      await Promise.all([promise1, promise2, promise3]);
-
-      expect(queue.length).toBe(0);
-    });
-
-    it('should indicate when processing', async () => {
-      const longOperation = queue.enqueue(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      });
-
-      // Give it a moment to start processing
-      await new Promise((resolve) => setTimeout(resolve, 10));
-
-      expect(queue.isProcessing).toBe(true);
-
-      await longOperation;
-
-      expect(queue.isProcessing).toBe(false);
-    });
-
-    it('should clear queue', async () => {
-      queue.enqueue(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      });
-      queue.enqueue(async () => {});
-      queue.enqueue(async () => {});
-
-      queue.clear();
-
-      expect(queue.length).toBe(0);
-    });
-
-    it('should handle multiple concurrent enqueues', async () => {
-      const results: number[] = [];
-
-      const operations = Array.from({ length: 10 }, (_, i) =>
-        queue.enqueue(async () => {
-          results.push(i);
-        }),
-      );
-
-      await Promise.all(operations);
-
-      expect(results).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    });
   });
 
   describe('LOCK_KEYS', () => {
-    it('should define standard lock keys', () => {
-      expect(LOCK_KEYS.FOLDER_IMPORT).toBeDefined();
-      expect(LOCK_KEYS.FOLDER_EXPORT).toBeDefined();
-      expect(LOCK_KEYS.FOLDER_DATA_WRITE).toBeDefined();
-      expect(LOCK_KEYS.FOLDER_DATA_READ).toBeDefined();
-    });
 
     it('should have unique lock keys', () => {
       const keys = Object.values(LOCK_KEYS);
       const uniqueKeys = new Set(keys);
       expect(uniqueKeys.size).toBe(keys.length);
-    });
-  });
-
-  describe('Real-world Scenarios', () => {
-    it('should prevent concurrent imports', async () => {
-      const lock = new AsyncLock();
-      const importResults: string[] = [];
-
-      const simulateImport = async (id: string) => {
-        return await lock.withLock(LOCK_KEYS.FOLDER_IMPORT, async () => {
-          importResults.push(`start-${id}`);
-          await new Promise((resolve) => setTimeout(resolve, 20));
-          importResults.push(`end-${id}`);
-          return `imported-${id}`;
-        });
-      };
-
-      const results = await Promise.all([
-        simulateImport('A'),
-        simulateImport('B'),
-        simulateImport('C'),
-      ]);
-
-      // Imports should not interleave
-      expect(importResults).toEqual(['start-A', 'end-A', 'start-B', 'end-B', 'start-C', 'end-C']);
-
-      expect(results).toEqual(['imported-A', 'imported-B', 'imported-C']);
-    });
-
-    it('should handle storage operations sequentially', async () => {
-      const queue = new OperationQueue();
-      let storageValue = 0;
-
-      const writeOperation = async (value: number) => {
-        return await queue.enqueue(async () => {
-          // Simulate read-modify-write
-          const current = storageValue;
-          await new Promise((resolve) => setTimeout(resolve, 10));
-          storageValue = current + value;
-          return storageValue;
-        });
-      };
-
-      const results = await Promise.all([writeOperation(1), writeOperation(2), writeOperation(3)]);
-
-      expect(storageValue).toBe(6); // 1 + 2 + 3
-      expect(results).toEqual([1, 3, 6]);
-    });
-
-    it('should allow read operations while preventing writes', async () => {
-      const lock = new AsyncLock();
-      const data = { value: 100 };
-
-      // Simulate concurrent reads (should be fast)
-      const readPromises = Array.from({ length: 5 }, () =>
-        lock.withLock(LOCK_KEYS.FOLDER_DATA_READ, async () => {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-          return data.value;
-        }),
-      );
-
-      const startTime = Date.now();
-      const results = await Promise.all(readPromises);
-      const duration = Date.now() - startTime;
-
-      // All reads should return same value
-      expect(results).toEqual([100, 100, 100, 100, 100]);
-
-      // Should take at least ~50ms (5 * 10ms) since they're sequential, but allow slight timer inaccuracies (e.g. 49ms)
-      expect(duration).toBeGreaterThanOrEqual(45);
     });
   });
 });

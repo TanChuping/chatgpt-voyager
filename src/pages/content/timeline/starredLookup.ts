@@ -1,7 +1,4 @@
-import {
-  extractConversationIdFromUrl,
-  isSameConversationRoute,
-} from '@/core/utils/conversationIdentity';
+import { isSameStarConversation } from '@/core/utils/conversationIdentity';
 
 import type { StarredMessage, StarredMessagesData } from './starredTypes';
 
@@ -22,26 +19,10 @@ export function findMatchingStarredMessages(
 } {
   const messageMap = new Map<string, StarredMessage>();
   const sourceConversationIds = new Set<string>();
-  const currentNativeConversationId = extractConversationIdFromUrl(currentUrl);
-
-  const directMessages = data.messages[conversationId] || [];
-  if (directMessages.length > 0) {
-    sourceConversationIds.add(conversationId);
-    directMessages.forEach((message) => upsertMessage(messageMap, message));
-  }
-
   for (const [sourceConversationId, messages] of Object.entries(data.messages)) {
-    if (sourceConversationId === conversationId || messages.length === 0) continue;
-
-    const matchedMessages = messages.filter((message) => {
-      if (isSameConversationRoute(message.conversationUrl, currentUrl)) {
-        return true;
-      }
-
-      if (!currentNativeConversationId) return false;
-      return extractConversationIdFromUrl(message.conversationUrl) === currentNativeConversationId;
-    });
-
+    const matchedMessages = messages.filter(message =>
+      message.conversationUrl ? isSameStarConversation(message.conversationUrl, currentUrl) :
+        sourceConversationId === conversationId);
     if (matchedMessages.length === 0) continue;
 
     sourceConversationIds.add(sourceConversationId);
@@ -52,4 +33,18 @@ export function findMatchingStarredMessages(
     messages: Array.from(messageMap.values()),
     sourceConversationIds: Array.from(sourceConversationIds),
   };
+}
+
+/** Only this turn's identifiable source records authorize a host edit. */
+export function matchingStarSources(data: StarredMessagesData, id: string, url: string, turnId: string): [string, string][] {
+  const sources: [string, string][] = [];
+  for (const [bucket, entries] of Object.entries(data.messages)) {
+    for (const entry of entries) {
+      if (entry?.turnId !== turnId) continue;
+      if (entry.conversationUrl ? isSameStarConversation(entry.conversationUrl, url) : bucket === id) {
+        sources.push([bucket, entry.conversationUrl || url]);
+      }
+    }
+  }
+  return sources.sort(([a, x], [b, y]) => a.localeCompare(b) || x.localeCompare(y));
 }

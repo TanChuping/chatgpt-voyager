@@ -15,21 +15,7 @@
  *   #2c2c2a — elevated "front" panels (menus, dialogs)
  *   #3d3d3b — borders / strokes
  */
-import { addPageExitListener } from '@/core/utils/pageLifecycle';
-
 const STYLE_ID = 'gv-gentle-dark-style';
-const STORAGE_KEY = 'gvGentleDarkMode';
-const DEFAULT_ENABLED = false;
-let started = false;
-let lifecycleGeneration = 0;
-let storageChangeHandler:
-  | ((changes: Record<string, chrome.storage.StorageChange>, area: string) => void)
-  | null = null;
-let removePageExitListener: (() => void) | null = null;
-
-function isActiveGeneration(generation: number): boolean {
-  return started && generation === lifecycleGeneration;
-}
 
 // We redefine the tokens on BOTH html and body: ChatGPT re-declares them on
 // <body>, so an html-only override would be shadowed for the whole document.
@@ -168,70 +154,14 @@ const CSS = `
   }
 `;
 
-function applyStyle(): void {
+/** Bootstrap owns the existing sync setting and removes this style on stop. */
+export function startGentleDarkMode(): () => void {
   let style = document.getElementById(STYLE_ID) as HTMLStyleElement | null;
   if (!style) {
     style = document.createElement('style');
     style.id = STYLE_ID;
+    style.textContent = CSS;
     (document.head || document.documentElement).appendChild(style);
   }
-  style.textContent = CSS;
-}
-
-function removeStyle(): void {
-  document.getElementById(STYLE_ID)?.remove();
-}
-
-export function stopGentleDarkMode(): void {
-  started = false;
-  lifecycleGeneration += 1;
-  removeStyle();
-
-  if (storageChangeHandler) {
-    try {
-      chrome.storage?.onChanged?.removeListener(storageChangeHandler);
-    } catch {
-      // Ignore cleanup errors during page teardown.
-    }
-    storageChangeHandler = null;
-  }
-
-  if (removePageExitListener) {
-    removePageExitListener();
-    removePageExitListener = null;
-  }
-}
-
-export function startGentleDarkMode(): () => void {
-  if (started) return stopGentleDarkMode;
-  started = true;
-  const generation = ++lifecycleGeneration;
-
-  storageChangeHandler = (changes, area) => {
-    if (!isActiveGeneration(generation) || area !== 'sync') return;
-    const change = changes[STORAGE_KEY];
-    if (!change) return;
-    if (change.newValue === true) applyStyle();
-    else removeStyle();
-  };
-  try {
-    chrome.storage?.onChanged?.addListener(storageChangeHandler);
-  } catch {
-    storageChangeHandler = null;
-  }
-
-  removePageExitListener = addPageExitListener(stopGentleDarkMode);
-
-  try {
-    chrome.storage?.sync?.get({ [STORAGE_KEY]: DEFAULT_ENABLED }, (res) => {
-      if (!isActiveGeneration(generation)) return;
-      if (res?.[STORAGE_KEY] === true) applyStyle();
-      else removeStyle();
-    });
-  } catch {
-    // Storage unavailable: retain the live listener and default to disabled.
-    if (isActiveGeneration(generation)) removeStyle();
-  }
-
-  return stopGentleDarkMode;
+  return () => style.remove();
 }

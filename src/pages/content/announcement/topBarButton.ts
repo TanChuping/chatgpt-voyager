@@ -1,3 +1,4 @@
+import { findActivePageScope } from '../shared/activePage';
 /**
  * Megaphone button injected into ChatGPT's top-right control cluster.
  *
@@ -35,6 +36,7 @@
 import { resolveChatGptMenuTrigger } from '../chatgptDom';
 import { buildClonedButtonClassName } from '../shared/clonedButtonClass';
 import {
+  findActivePageHeader,
   findHeaderActionsRoot,
   findHorizontalRowAncestor,
   findOptionsButtonRow,
@@ -167,11 +169,11 @@ function findAnchor(): Anchor | null {
   // historically has used a few different `aria-label`s for this; we
   // match by data-testid first, then by an icon-button title containing
   // "temporary" / "临时".
-  const temp =
-    document.querySelector<HTMLElement>('[data-testid="temporary-chat-toggle"]') ||
-    document.querySelector<HTMLElement>(
-      '[aria-label*="emporary" i], [aria-label*="临时" i], [aria-label*="临" i]',
-    );
+  const header = findActivePageHeader() ?? findHeaderActionsRoot() ??
+    findActivePageScope()?.querySelector<HTMLElement>('header:has(button[data-testid="temporary-chat-toggle"])');
+  const temp = header?.querySelector<HTMLElement>(
+    'button[data-testid="temporary-chat-toggle"], button[aria-label*="temporary chat" i], button[aria-label*="临时聊天"], button[aria-label*="臨時聊天"]',
+  );
   if (!temp || !temp.parentElement) return null;
   // Escape any wrapper that would force vertical stacking. On 2026-05
   // ChatGPT the immediate parent is a `<span display:block>` (1 child),
@@ -307,7 +309,7 @@ export function startTopBarAnnouncementButton(args: InjectArgs): void {
     const header = findHeaderActionsRoot();
     const headerChanged = records.some(
       (record) =>
-        (header && header.contains(record.target)) ||
+        record.type === 'attributes' || (header && header.contains(record.target)) ||
         [...record.addedNodes, ...record.removedNodes].some(
           (node) =>
             node instanceof Element &&
@@ -327,7 +329,7 @@ export function startTopBarAnnouncementButton(args: InjectArgs): void {
         node.querySelectorAll<HTMLElement>('[role="menu"]').forEach(injectAnnouncementMenu);
       }
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['data-app-shell-active-page'] });
   window.addEventListener('resize', injectIfNeeded);
   document.querySelectorAll<HTMLElement>('[role="menu"]').forEach(injectAnnouncementMenu);
 }

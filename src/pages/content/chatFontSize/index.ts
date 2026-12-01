@@ -168,11 +168,6 @@ function applySettingValue(key: FontSettingKey, value: unknown): void {
       );
       currentPercent = normalized;
       if (enabled) applyFontSize(currentPercent);
-      if (typeof value === 'number' && value !== normalized) {
-        try {
-          chrome.storage?.sync?.set({ [VALUE_KEY]: normalized });
-        } catch {}
-      }
       break;
     }
     case ENABLED_KEY: {
@@ -189,11 +184,6 @@ function applySettingValue(key: FontSettingKey, value: unknown): void {
       );
       currentCodePercent = normalized;
       if (codeEnabled) applyCodeFontSize(currentCodePercent);
-      if (typeof value === 'number' && value !== normalized) {
-        try {
-          chrome.storage?.sync?.set({ [CODE_VALUE_KEY]: normalized });
-        } catch {}
-      }
       break;
     }
     case CODE_ENABLED_KEY: {

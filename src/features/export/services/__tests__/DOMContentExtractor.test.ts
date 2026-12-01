@@ -3,97 +3,12 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { toMarkdown } from '@/features/singleConvExport/MarkdownExporter';
+import { toMarkdownSimple } from '@/features/singleConvExport/MarkdownSimpleExporter';
+
 import { DOMContentExtractor } from '../DOMContentExtractor';
 
 describe('DOMContentExtractor', () => {
-  it('should strip Gemini inline source chips (link icons) from assistant export', () => {
-    const assistant = document.createElement('div');
-    assistant.innerHTML = `
-      <message-content>
-        <div class="markdown">
-          <p>Hello</p>
-          <sources-carousel-inline>
-            <source-inline-chips>
-              <source-inline-chip>
-                <div class="source-inline-chip-container">
-                  <button aria-label="View source details. Opens side panel.">
-                    <mat-icon fonticon="link">link</mat-icon>
-                  </button>
-                </div>
-              </source-inline-chip>
-            </source-inline-chips>
-          </sources-carousel-inline>
-          <p>World</p>
-        </div>
-      </message-content>
-    `;
-
-    const extracted = DOMContentExtractor.extractAssistantContent(assistant);
-
-    expect(extracted.text).toContain('Hello');
-    expect(extracted.text).toContain('World');
-    expect(extracted.text).not.toMatch(/\blink\b/i);
-
-    expect(extracted.html).toContain('<p>Hello</p>');
-    expect(extracted.html).toContain('<p>World</p>');
-    expect(extracted.html).not.toContain('sources-carousel-inline');
-    expect(extracted.html).not.toContain('source-inline-chip');
-    expect(extracted.html).not.toContain('mat-icon');
-  });
-
-  it('should strip source chips nested in lists from exported HTML', () => {
-    const assistant = document.createElement('div');
-    assistant.innerHTML = `
-      <message-content>
-        <div class="markdown">
-          <ul>
-            <li>
-              Item 1
-              <sources-carousel-inline>
-                <mat-icon fonticon="link">link</mat-icon>
-              </sources-carousel-inline>
-            </li>
-            <li>Item 2</li>
-          </ul>
-        </div>
-      </message-content>
-    `;
-
-    const extracted = DOMContentExtractor.extractAssistantContent(assistant);
-
-    expect(extracted.text).toContain('Item 1');
-    expect(extracted.text).toContain('Item 2');
-    expect(extracted.text).not.toMatch(/\blink\b/i);
-
-    expect(extracted.html).toContain('<ul>');
-    expect(extracted.html).toMatch(/<li[^>]*>\s*Item 1/i);
-    expect(extracted.html).toMatch(/<li[^>]*>\s*Item 2/i);
-    expect(extracted.html).not.toContain('sources-carousel-inline');
-    expect(extracted.html).not.toContain('mat-icon');
-  });
-
-  it('should extract assistant images as markdown and html', () => {
-    const assistant = document.createElement('div');
-    assistant.innerHTML = `
-      <message-content>
-        <div class="markdown">
-          <p>Hello</p>
-          <img src="https://example.com/a.png" alt="A" />
-          <p>World</p>
-        </div>
-      </message-content>
-    `;
-
-    const extracted = DOMContentExtractor.extractAssistantContent(assistant);
-
-    expect(extracted.hasImages).toBe(true);
-    expect(extracted.text).toContain('Hello');
-    expect(extracted.text).toContain('World');
-    expect(extracted.text).toContain('![A](https://example.com/a.png)');
-    expect(extracted.html).toContain('<img');
-    expect(extracted.html).toContain('https://example.com/a.png');
-  });
-
   it('should skip about:blank images while preserving valid images', () => {
     const assistant = document.createElement('div');
     assistant.innerHTML = `
@@ -222,4 +137,37 @@ describe('DOMContentExtractor', () => {
     expect(extracted.text).toContain('```ts');
     expect(extracted.text).toContain('Then continue');
   });
+});
+
+it('keeps introductory prose, two distinct native tables and the conclusion in document order', () => {
+  const assistant = document.createElement('div');
+  assistant.innerHTML = '<div class="markdown"><section><p>Before</p><table><tr><th>A</th></tr><tr><td>first</td></tr></table><p>Between</p><table><tr><th>B</th></tr><tr><td>second</td></tr></table><p>After</p></section></div>';
+  const extracted = DOMContentExtractor.extractAssistantContent(assistant);
+  expect(extracted.text).toMatch(/Before[\s\S]*\| A \|[\s\S]*first[\s\S]*Between[\s\S]*\| B \|[\s\S]*second[\s\S]*After/);
+  const html = document.createElement('div');
+  html.innerHTML = extracted.html;
+  expect(html.querySelectorAll('table')).toHaveLength(2);
+});
+
+it('preserves significant empty lines inside code in formatted Markdown and DOM extraction', () => {
+  const code = 'const template = `first\n\n\n\nsecond`;';
+  const text = '```js\n' + code + '\n```';
+  const linear = {id: 'conv', title: 'Source', createTime: null, updateTime: null, messages: [{
+    turnId: 'reply', messageId: 'reply', role: 'assistant' as const,
+    text, createTime: null, attachments: []
+  }]};
+  const assistant = document.createElement('div');
+  assistant.innerHTML = '<div class="markdown"><pre><code class="language-js"></code></pre></div>';
+  assistant.querySelector('code')!.textContent = code;
+  expect.soft(toMarkdown(linear)).toContain(text);
+  expect.soft(toMarkdownSimple(linear)).toContain(text);
+  expect(DOMContentExtractor.extractAssistantContent(assistant).text).toContain(text);
+});
+
+it('exports code-only fallback consistently on two successive exports of the same DOM', () => {
+  const assistant = document.createElement('div');
+  assistant.innerHTML = '<div class="markdown"><p>Example</p><div data-test-id="code-content">abcdef</div></div>';
+  const first = DOMContentExtractor.extractAssistantContent(assistant).text;
+  expect(first).toContain('```');
+  expect(DOMContentExtractor.extractAssistantContent(assistant).text).toBe(first);
 });

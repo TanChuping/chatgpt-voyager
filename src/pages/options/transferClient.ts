@@ -13,11 +13,15 @@ export function connectTransfer(tabId: number, onLost?: () => void) {
     if (result.ok) task.resolve(result.value);
     else task.reject(new Error(result.error));
   });
-  port.onDisconnect.addListener(() => {
-    void chrome.runtime.lastError;
+  function rejectPending() {
     disconnected = true;
     for (const task of pending.values()) task.reject(new Error('connection'));
     pending.clear();
+  }
+  port.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError;
+    if (disconnected) return;
+    rejectPending();
     onLost?.();
   });
   return {
@@ -35,6 +39,8 @@ export function connectTransfer(tabId: number, onLost?: () => void) {
       });
     },
     close() {
+      if (disconnected) return;
+      rejectPending();
       port.disconnect();
     },
   };

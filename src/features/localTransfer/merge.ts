@@ -1,7 +1,14 @@
 import { hashString } from '@/core/utils/hash';
 import type { Folder, FolderData } from '@/pages/content/folder/types';
 
-import { type ImportCounts, type LocalSections, ROOT_FOLDER, canonicalJson } from './model';
+import {
+  type ImportCounts,
+  type LocalSections,
+  ROOT_FOLDER,
+  buildFavoriteConversationAliasMap,
+  canonicalJson,
+  collectUniqueFavorites,
+} from './model';
 
 function mergeRows<T>(
   local: T[],
@@ -291,23 +298,44 @@ export function mergeLocalSections(local: LocalSections, incoming: Partial<Local
     sections.folders = counts;
   }
   if (incoming.favorites) {
-    const size = (value: LocalSections['favorites']) =>
-      countRecordRows(value.shared.messages) + countRecordRows(value.legacy);
-    const counts = emptyCounts(size(local.favorites), size(incoming.favorites));
+    const aliasMap = buildFavoriteConversationAliasMap(
+      local.favorites.shared,
+      incoming.favorites.shared,
+    );
+    const localUnique = collectUniqueFavorites(local.favorites, aliasMap);
+    const incomingUnique = collectUniqueFavorites(incoming.favorites, aliasMap);
+    const counts = emptyCounts(localUnique.size, incomingUnique.size);
+    for (const [key, nextStar] of incomingUnique.entries()) {
+      if (!localUnique.has(key)) {
+        counts.added++;
+      } else {
+        const localStar = localUnique.get(key) ?? null;
+        if (
+          localStar !== null &&
+          nextStar !== null &&
+          canonicalJson(localStar) !== canonicalJson(nextStar)
+        ) {
+          counts.conflicts++;
+        } else {
+          counts.duplicates++;
+        }
+      }
+    }
+    const rawMergeScratch = emptyCounts(0, 0);
     merged.favorites = {
       shared: {
         ...local.favorites.shared,
         messages: mergeRecordRows(
           local.favorites.shared.messages,
           incoming.favorites.shared.messages,
-          counts,
+          rawMergeScratch,
           (item) => item.turnId,
         ),
       },
       legacy: mergeRecordRows(
         local.favorites.legacy,
         incoming.favorites.legacy,
-        counts,
+        rawMergeScratch,
         (id) => id,
       ),
     };

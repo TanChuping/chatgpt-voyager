@@ -1,10 +1,3 @@
-export type LocaleMessageEntry = {
-  message: string;
-  description?: string;
-};
-
-export type LocaleMessagesJson = Record<string, LocaleMessageEntry>;
-
 export function extractMessageDictionary(raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== 'object') return {};
 

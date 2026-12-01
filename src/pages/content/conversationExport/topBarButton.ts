@@ -280,6 +280,7 @@ function toggleExportMenu(anchor: HTMLElement, generation: number): void {
   const wholeItem = makeMenuItem(
     'singleConvExportMenuWhole',
     () => {
+      if (currentConvIdFromUrl() !== convId) return;
       if (isChatGptResponseGenerating()) {
         alert(getTranslationSync('singleConvExportGenerating'));
         return;
@@ -288,7 +289,7 @@ function toggleExportMenu(anchor: HTMLElement, generation: number): void {
       // tab picks up popup changes without a reload. The generation guard keeps
       // a late storage result from exporting after feature teardown.
       void resolveExportFormat().then(async (fmt) => {
-        if (!isActiveGeneration(generation) || isChatGptResponseGenerating()) return;
+        if (!isActiveGeneration(generation) || currentConvIdFromUrl() !== convId || isChatGptResponseGenerating()) return;
         const currentPath = window.location.pathname;
         anchor.setAttribute('aria-busy', 'true');
         if (anchor instanceof HTMLButtonElement) anchor.disabled = true;
@@ -332,7 +333,7 @@ function toggleExportMenu(anchor: HTMLElement, generation: number): void {
 
   const selectItem = makeMenuItem(
     'singleConvExportSelectButton',
-    () => enterSelectionMode(convId),
+    () => { if (currentConvIdFromUrl() === convId) enterSelectionMode(convId); },
     generation,
   );
   const selectIcon = buildSelectIcon();
@@ -439,6 +440,7 @@ function nodeTouchesHeader(node: Node, header: HTMLElement | null): boolean {
 }
 
 function mutationsMayAffectHeader(records: MutationRecord[]): boolean {
+  if (records.some(record => record.attributeName === 'data-app-shell-active-page')) return true;
   const header = findHeaderActionsRoot();
   if (injectedButton && !injectedButton.isConnected) return true;
 
@@ -475,7 +477,7 @@ export function startTopBarExportButton(): void {
   observer = new MutationObserver((records) => {
     if (mutationsMayAffectHeader(records)) scheduleInjection(generation);
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['data-app-shell-active-page'] });
 
   locationChangeHandler = () => scheduleInjection(generation);
   window.addEventListener('popstate', locationChangeHandler);

@@ -233,36 +233,53 @@ export function startTextHighlights(): () => void {
     panel.style.top = `${Math.max(8, Math.min(y, innerHeight - panel.offsetHeight - 8))}px`;
   }
 
-  function update(storageKey: string, record: TextHighlight, remove: boolean) {
+  function showSaveError(key: 'textHighlightStorageError' | 'textHighlightEditConflict') {
+    const error = document.createElement('div');
+    error.setAttribute('role', 'alert');
+    error.textContent = getTranslationSync(key);
+    panel.querySelector('[role="alert"]')?.remove();
+    panel.append(error);
+    return false;
+  }
+
+  function update(storageKey: string, original: TextHighlight | null, record: TextHighlight, remove: boolean) {
     if (getKey() !== storageKey) {
       closePanel();
       return false;
     }
-    const records = readHighlights(storageKey).filter(({ id }) => id !== record.id);
-    if (!remove) {
-      const id = storageKey.slice(HIGHLIGHTS_PREFIX.length);
-      const url = new URL(location.href);
-      url.hash = '';
-      url.search = '';
-      records.push({
-        ...record,
-        conversationTitle: getHighlightConversationTitle(id) ?? record.conversationTitle,
-        conversationUrl: url.href,
-        updatedAt: Date.now(),
-      });
-    }
     try {
-      localStorage.setItem(storageKey, JSON.stringify(records));
+      // The rendering reader deliberately filters unsupported entries. Write from
+      // the original array so an edit cannot erase other clients' records.
+      const all: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+      if (!Array.isArray(all)) return showSaveError('textHighlightStorageError');
+      const matches = all.filter((entry) => entry?.id === record.id);
+      if (original
+        ? matches.length !== 1 || JSON.stringify(matches[0]) !== JSON.stringify(original)
+        : matches.length !== 0) {
+        return showSaveError('textHighlightEditConflict');
+      }
+      const next = all.slice();
+      const index = original ? all.indexOf(matches[0]) : all.length;
+      if (remove) {
+        next.splice(index, 1);
+      } else {
+        const id = storageKey.slice(HIGHLIGHTS_PREFIX.length);
+        const url = new URL(location.href);
+        url.hash = '';
+        url.search = '';
+        next[index] = {
+          ...record,
+          conversationTitle: getHighlightConversationTitle(id) ?? record.conversationTitle,
+          conversationUrl: url.href,
+          updatedAt: Date.now(),
+        };
+      }
+      localStorage.setItem(storageKey, JSON.stringify(next));
       closePanel();
       reload();
       return true;
     } catch {
-      const error = document.createElement('div');
-      error.setAttribute('role', 'alert');
-      error.textContent = getTranslationSync('textHighlightStorageError');
-      panel.querySelector('[role="alert"]')?.remove();
-      panel.append(error);
-      return false;
+      return showSaveError('textHighlightStorageError');
     }
   }
 
@@ -345,13 +362,13 @@ export function startTextHighlights(): () => void {
     bar.append(palette, toggle);
     if (existing) {
       const del = iconButton('textHighlightDelete', 'delete', () =>
-        update(storageKey, record, true),
+        update(storageKey, record, record, true),
       );
       del.className = 'gv-hl-delete';
       bar.append(del);
     }
     const save = iconButton('textHighlightSave', 'check', () => {
-      const saved = update(storageKey, { ...record, color: selected, note: note.value }, false);
+      const saved = update(storageKey, existing ? record : null, { ...record, color: selected, note: note.value }, false);
       if (saved && (!existing || selected !== record.color)) {
         try {
           localStorage.setItem(LAST_COLOR_KEY, selected);

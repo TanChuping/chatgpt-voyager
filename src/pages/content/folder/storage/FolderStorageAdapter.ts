@@ -16,9 +16,10 @@
  * - Testability: Easy to mock storage in unit tests
  */
 import { isSafari } from '@/core/utils/browser';
-import { safariStorage } from '@/core/utils/safariStorage';
+import browser from 'webextension-polyfill';
 
 import type { FolderData } from '../types';
+import { equalFolderValue, FolderEditConflict } from './mergeFolderEdits';
 
 /** Keep legacy folder payloads permissive: old optional fields remain valid. */
 export function isValidFolderData(value: unknown): value is FolderData {
@@ -28,9 +29,15 @@ export function isValidFolderData(value: unknown): value is FolderData {
     Array.isArray(candidate.folders) &&
     !!candidate.folderContents &&
     typeof candidate.folderContents === 'object' &&
-    !Array.isArray(candidate.folderContents)
+    !Array.isArray(candidate.folderContents) &&
+    candidate.folders.every(folder => folder && typeof folder.id === 'string' && typeof folder.name === 'string') &&
+    Object.values(candidate.folderContents).every(rows => Array.isArray(rows) &&
+      rows.every(row => row && typeof row.conversationId === 'string'))
   );
 }
+
+/** A failed read cannot establish that the user's folder collection is empty. */
+export class FolderReadUnavailableError extends Error {}
 
 /**
  * Unified storage interface for folder data
@@ -49,6 +56,7 @@ export interface IFolderStorageAdapter {
    * @returns FolderData or null if no data exists
    */
   loadData(key: string): Promise<FolderData | null>;
+  loadForUpdate?(key: string): Promise<FolderData | null>;
 
   /**
    * Save folder data to storage
@@ -56,7 +64,7 @@ export interface IFolderStorageAdapter {
    * @param data Folder data to save
    * @returns true if save succeeded
    */
-  saveData(key: string, data: FolderData): Promise<boolean>;
+  saveData(key: string, data: FolderData, expected?: FolderData | null): Promise<boolean>;
 
   /**
    * Remove folder data from storage
@@ -75,166 +83,109 @@ export interface IFolderStorageAdapter {
  * Synchronous localStorage API wrapped in async interface for consistency
  */
 export class LocalStorageFolderAdapter implements IFolderStorageAdapter {
-  /**
-   * Initialize and migrate existing data to chrome.storage.local
-   * This enables popup/sync to access folder data
-   */
-  async init(key: string): Promise<void> {
-    try {
-      // Check if we need to migrate localStorage data to chrome.storage.local
-      const localData = localStorage.getItem(key);
-      if (localData) {
-        const result = await chrome.storage.local.get(key);
-        if (!result[key]) {
-          // Migrate localStorage data to chrome.storage.local
-          const data = JSON.parse(localData) as FolderData;
-          await chrome.storage.local.set({ [key]: data });
-          console.log('[LocalStorageFolderAdapter] Migrated folder data to chrome.storage.local');
-        }
-      }
-    } catch (error) {
-      console.warn('[LocalStorageFolderAdapter] Migration check failed:', error);
-    }
+  protected get extensionStorage(): Pick<typeof chrome.storage.local, 'get' | 'set' | 'remove'> {
+    return chrome.storage.local;
+  }
+  protected readonly stringStorage: boolean = false;
+
+  async init(_key: string): Promise<void> {
+    // Opening the folder manager never changes which backends hold this key.
+  }
+
+  private decodeExtension(value: unknown): unknown {
+    if (!this.stringStorage || value === undefined) return value;
+    if (typeof value !== 'string') throw new FolderReadUnavailableError('Unknown Safari folder value');
+    return JSON.parse(value);
   }
 
   async loadData(key: string): Promise<FolderData | null> {
+    let absentExtension = false;
     try {
-      // First check chrome.storage.local (for synced data from popup/download)
-      const chromeResult = await chrome.storage.local.get(key);
-      if (chromeResult[key]) {
-        console.log('[LocalStorageFolderAdapter] Loaded data from chrome.storage.local');
-        // Also sync to localStorage for consistency
-        localStorage.setItem(key, JSON.stringify(chromeResult[key]));
-        return chromeResult[key] as FolderData;
-      }
+      const ext = this.decodeExtension((await this.extensionStorage.get(key))[key]);
+      if (isValidFolderData(ext)) return ext;
+      absentExtension = ext === undefined;
+    } catch { /* A readable host copy may still be displayed. */ }
 
-      // Fallback to localStorage
-      const stored = localStorage.getItem(key);
-      if (!stored) {
-        return null;
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw === null && absentExtension) return null;
+      if (raw !== null) {
+        const host: unknown = JSON.parse(raw);
+        if (isValidFolderData(host)) return host;
       }
-      return JSON.parse(stored) as FolderData;
-    } catch (error) {
-      console.error('[LocalStorageFolderAdapter] Failed to load data:', error);
-      return null;
-    }
+    } catch { /* Neither an unknown value nor a failed read authorizes recovery writes. */ }
+    throw new FolderReadUnavailableError('Folder storage could not be read in its original format');
   }
 
-  async saveData(key: string, data: FolderData): Promise<boolean> {
+  private async readForWrite(key: string) {
+    const extensionRaw: unknown = (await this.extensionStorage.get(key))[key];
+    const extension = this.decodeExtension(extensionRaw);
+    const hostRaw = localStorage.getItem(key);
+    const host: unknown = hostRaw === null ? undefined : JSON.parse(hostRaw);
+    if ((extension !== undefined && !isValidFolderData(extension)) ||
+        (host !== undefined && !isValidFolderData(host)) ||
+        (extension && host && !equalFolderValue(extension, host))) {
+      throw new FolderEditConflict('Folder copies are unknown or have diverged');
+    }
+    const current = isValidFolderData(extension) ? extension : isValidFolderData(host) ? host : null;
+    return { extensionRaw, hostRaw, current };
+  }
+
+  async loadForUpdate(key: string): Promise<FolderData | null> {
+    return (await this.readForWrite(key)).current;
+  }
+
+  async saveData(key: string, data: FolderData, expected?: FolderData | null): Promise<boolean> {
     try {
-      const dataString = JSON.stringify(data);
-      localStorage.setItem(key, dataString);
-
-      // Verify the save was successful
-      const verification = localStorage.getItem(key);
-      if (verification !== dataString) {
-        throw new Error('Save verification failed - data mismatch');
+      const { current, hostRaw, extensionRaw } = await this.readForWrite(key);
+      if (expected !== undefined && !equalFolderValue(current, expected)) {
+        throw new FolderEditConflict('Folder data changed before save');
       }
-
-      // Also mirror to chrome.storage.local for popup/sync access
+      const serialized = JSON.stringify(data);
+      const writeExtension = extensionRaw !== undefined || current === null;
+      const writeHost = hostRaw !== null || (current === null && !this.stringStorage);
+      const extensionValue = this.stringStorage ? serialized : data;
+      if (writeExtension) await this.extensionStorage.set({ [key]: extensionValue });
       try {
-        await chrome.storage.local.set({ [key]: data });
-      } catch (storageError) {
-        console.warn(
-          '[LocalStorageFolderAdapter] Failed to mirror to chrome.storage.local:',
-          storageError,
-        );
+        if (localStorage.getItem(key) !== hostRaw) throw new FolderEditConflict('Host data changed');
+        if (writeHost) localStorage.setItem(key, serialized);
+      } catch (error) {
+        // A failed second backend must not leave the first one ahead. Never
+        // roll back a subsequently edited extension value.
+        if (writeExtension && equalFolderValue((await this.extensionStorage.get(key))[key], extensionValue)) {
+          if (extensionRaw === undefined) await this.extensionStorage.remove(key);
+          else await this.extensionStorage.set({ [key]: extensionRaw });
+        }
+        throw error;
       }
-
-      return true;
+      return (!writeHost || localStorage.getItem(key) === serialized) &&
+        (!writeExtension || equalFolderValue((await this.extensionStorage.get(key))[key], extensionValue));
     } catch (error) {
-      console.error('[LocalStorageFolderAdapter] Failed to save data:', error);
+      if (error instanceof FolderEditConflict) throw error;
+      console.error('[FolderStorageAdapter] Failed to save data:', error);
       return false;
     }
   }
 
   async removeData(key: string): Promise<void> {
-    try {
-      localStorage.removeItem(key);
-    } catch (error) {
-      console.error('[LocalStorageFolderAdapter] Failed to remove data:', error);
-    }
+    localStorage.removeItem(key);
   }
 
-  getBackendName(): string {
-    return 'localStorage';
-  }
+  getBackendName(): string { return 'localStorage'; }
 }
 
-/**
- * BrowserStorage implementation for Safari
- * Uses browser.storage.local for reliable persistence
- *
- * Why Safari needs this:
- * - Safari's localStorage has 7-day deletion policy
- * - Random data loss on iOS 13+
- * - Private mode quota exceeded errors
- * - browser.storage.local is more reliable (10MB quota, persistent)
- */
-export class SafariFolderAdapter implements IFolderStorageAdapter {
-  /**
-   * Initialize Safari adapter with data migration
-   * Migrates data from localStorage to browser.storage.local (one-time)
-   */
-  async init(key: string): Promise<void> {
-    await this.migrateFromLocalStorage(key);
-  }
-
-  async loadData(key: string): Promise<FolderData | null> {
-    try {
-      const stored = await safariStorage.getItem(key);
-      if (!stored) {
-        return null;
-      }
-      return JSON.parse(stored) as FolderData;
-    } catch (error) {
-      console.error('[SafariFolderAdapter] Failed to load data:', error);
-      return null;
-    }
-  }
-
-  async saveData(key: string, data: FolderData): Promise<boolean> {
-    try {
-      const dataString = JSON.stringify(data);
-      await safariStorage.setItem(key, dataString);
-
-      // Verify the save was successful for robustness
-      const verification = await safariStorage.getItem(key);
-      if (verification !== dataString) {
-        throw new Error('Save verification failed - data mismatch');
-      }
-
-      return true;
-    } catch (error) {
-      console.error('[SafariFolderAdapter] Failed to save data:', error);
-      return false;
-    }
+/** Safari has historically stored a JSON string in browser.storage.local. */
+export class SafariFolderAdapter extends LocalStorageFolderAdapter {
+  protected readonly stringStorage: boolean = true;
+  protected get extensionStorage(): Pick<typeof chrome.storage.local, 'get' | 'set' | 'remove'> {
+    return browser.storage.local as unknown as typeof chrome.storage.local;
   }
 
   async removeData(key: string): Promise<void> {
-    try {
-      await safariStorage.removeItem(key);
-    } catch (error) {
-      console.error('[SafariFolderAdapter] Failed to remove data:', error);
-    }
+    await browser.storage.local.remove(key);
   }
 
-  getBackendName(): string {
-    return 'browser.storage.local (Safari)';
-  }
-
-  /**
-   * Migrate data from localStorage to browser.storage.local
-   * Should be called once during initialization
-   */
-  async migrateFromLocalStorage(key: string): Promise<boolean> {
-    try {
-      return await safariStorage.migrateFromLocalStorage(key);
-    } catch (error) {
-      console.error('[SafariFolderAdapter] Migration failed:', error);
-      return false;
-    }
-  }
+  getBackendName(): string { return 'browser.storage.local (Safari)'; }
 }
 
 /**

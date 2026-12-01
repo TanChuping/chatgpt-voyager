@@ -24,6 +24,7 @@ import { StorageKeys } from '@/core/types/common';
 import { isSafari } from '@/core/utils/browser';
 import { isExtensionContextInvalidatedError } from '@/core/utils/extensionContext';
 
+import { findActivePageScope } from '../shared/activePage';
 import { getTextOffset, setCaretPosition } from './utils';
 
 // ============================================================================
@@ -48,7 +49,11 @@ const SEND_BUTTON_SELECTORS = [
 ] as const;
 
 /** Selector for editable elements */
-const EDITABLE_SELECTORS = '[contenteditable="true"], [role="textbox"], textarea';
+const COMPOSER_SCOPE = [
+  '#prompt-textarea', '[data-chatgpt-composer]', '[data-testid="composer"]',
+  'form[data-type="unified-composer"]', 'section[data-testid^="conversation-turn"][data-turn="user"]',
+  'rich-textarea', '.text-input-field', 'chat-message', '.mat-mdc-dialog-container',
+].join(',');
 
 /** Log prefix for consistent logging */
 const LOG_PREFIX = '[SendBehavior]';
@@ -79,8 +84,6 @@ let isListenersActive = false;
  * it (which would recurse). Reset synchronously after the dispatch returns.
  */
 let isDispatchingFallbackEnter = false;
-let observer: MutationObserver | null = null;
-let cleanupFns: (() => void)[] = [];
 let sendVerificationGeneration = 0;
 const activeSendVerifications = new Set<AbortController>();
 let storageListener:
@@ -93,8 +96,7 @@ function isActiveGeneration(generation: number): boolean {
   return started && generation === lifecycleGeneration;
 }
 
-/** Track elements that already have listeners attached to prevent duplicates */
-const attachedElements = new WeakSet<HTMLElement>();
+const sendingInputs = new WeakSet<HTMLElement>();
 
 // ============================================================================
 // DOM Helpers
@@ -127,6 +129,7 @@ function findSendButton(inputElement: HTMLElement): HTMLElement | null {
   const containerSelectors = [
     // ChatGPT composer
     '[data-testid="composer"]',
+    '[data-chatgpt-composer]',
     'form[data-type="unified-composer"]',
     // Legacy wrappers
     '.text-input-field',
@@ -316,7 +319,11 @@ async function clickSendWithVerify(
   signal: AbortSignal,
 ): Promise<SendAttemptResult> {
   const deadline = performance.now() + SEND_VERIFY_TIMEOUT_MS;
+  const path = location.pathname;
+  const readText = () => inputEl instanceof HTMLTextAreaElement ? inputEl.value : inputEl.textContent;
+  const submittedText = readText();
   while (!signal.aborted && performance.now() < deadline) {
+    if (!findActivePageScope()?.contains(inputEl)) return 'cancelled';
     const btn = findSendButton(inputEl);
     if (isClickableSendButton(btn)) btn.click();
 
@@ -324,6 +331,7 @@ async function clickSendWithVerify(
     if (!elapsed || signal.aborted) return 'cancelled';
 
     if (isInputCleared(inputEl)) return 'sent';
+    if (location.pathname !== path || readText() !== submittedText) return 'cancelled';
   }
   if (signal.aborted) return 'cancelled';
   return isInputCleared(inputEl) ? 'sent' : 'failed';
@@ -360,9 +368,12 @@ function dispatchFallbackEnter(target: HTMLElement): void {
  * synchronously before this is invoked.
  */
 function triggerSend(inputEl: HTMLElement): void {
-  if (!isListenersActive) return;
+  if (!isListenersActive || sendingInputs.has(inputEl)) return;
 
   const controller = new AbortController();
+  const cancelOnEdit = () => controller.abort();
+  inputEl.addEventListener('input', cancelOnEdit, true);
+  sendingInputs.add(inputEl);
   const generation = sendVerificationGeneration;
   activeSendVerifications.add(controller);
 
@@ -384,6 +395,8 @@ function triggerSend(inputEl: HTMLElement): void {
       }
     })
     .finally(() => {
+      inputEl.removeEventListener('input', cancelOnEdit, true);
+      sendingInputs.delete(inputEl);
       activeSendVerifications.delete(controller);
     });
 }
@@ -414,12 +427,14 @@ function handleKeyDown(event: KeyboardEvent): void {
   if (!isCtrlEnterSendEnabled && !isSafariEnterFixEnabled) return;
 
   // Fix for Issue 260: Ignore events during IME composition
-  if (event.isComposing) return;
+  if (event.isComposing || event.defaultPrevented) return;
 
   // Only handle Enter key
   if (event.key !== 'Enter') return;
 
-  const target = event.target as HTMLElement;
+  const target = event.target;
+  if (!(target instanceof HTMLElement) || !findActivePageScope()?.contains(target)) return;
+  if (!target.closest(COMPOSER_SCOPE)) return;
 
   // Plain-text mode owns the textarea's complete Enter/send pipeline. Letting
   // both modules handle the same event can start two button-click retries.
@@ -485,86 +500,6 @@ function handleKeyDown(event: KeyboardEvent): void {
 }
 
 // ============================================================================
-// Attachment Logic
-// ============================================================================
-
-/**
- * Attach event listener to an input element
- */
-function attachToInput(element: HTMLElement): void {
-  if (!isListenersActive) return;
-  // Prevent duplicate listeners
-  if (attachedElements.has(element)) return;
-
-  // Use capture phase to intercept before other handlers
-  element.addEventListener('keydown', handleKeyDown, { capture: true });
-
-  attachedElements.add(element);
-
-  cleanupFns.push(() => {
-    element.removeEventListener('keydown', handleKeyDown, { capture: true });
-    attachedElements.delete(element);
-  });
-}
-
-/**
- * Find and attach to all input areas on the page
- */
-function attachToAllInputs(): void {
-  const editables = document.querySelectorAll<HTMLElement>(EDITABLE_SELECTORS);
-  editables.forEach(attachToInput);
-}
-
-// ============================================================================
-// Observer Management
-// ============================================================================
-
-/**
- * Setup observer to watch for dynamically added input elements
- * NOTE: Only call this when the feature is enabled!
- */
-function setupObserver(): void {
-  if (observer) return;
-
-  observer = new MutationObserver((mutations) => {
-    if (!isListenersActive || !started) return;
-    for (const mutation of mutations) {
-      for (const node of mutation.addedNodes) {
-        if (!(node instanceof HTMLElement)) continue;
-
-        // Check if the node itself is an input
-        if (
-          node.isContentEditable ||
-          node.getAttribute('role') === 'textbox' ||
-          node.tagName === 'TEXTAREA'
-        ) {
-          attachToInput(node);
-        }
-
-        // Check descendants
-        const editables = node.querySelectorAll<HTMLElement>(EDITABLE_SELECTORS);
-        editables.forEach(attachToInput);
-      }
-    }
-  });
-
-  observer.observe(document.body, {
-    childList: true,
-    subtree: true,
-  });
-}
-
-/**
- * Disconnect the observer
- */
-function disconnectObserver(): void {
-  if (observer) {
-    observer.disconnect();
-    observer = null;
-  }
-}
-
-// ============================================================================
 // Feature Enable/Disable
 // ============================================================================
 
@@ -585,8 +520,7 @@ function activateListeners(): void {
   if (isListenersActive) return;
 
   isListenersActive = true;
-  attachToAllInputs();
-  setupObserver();
+  document.addEventListener('keydown', handleKeyDown, true);
 
   console.log(LOG_PREFIX, 'Listeners activated');
 }
@@ -604,12 +538,7 @@ function deactivateListeners(): void {
 
   isListenersActive = false;
 
-  // Remove all event listeners
-  cleanupFns.forEach((fn) => fn());
-  cleanupFns = [];
-
-  // Stop observing DOM changes
-  disconnectObserver();
+  document.removeEventListener('keydown', handleKeyDown, true);
 
   console.log(LOG_PREFIX, 'Listeners deactivated');
 }

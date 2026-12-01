@@ -11,7 +11,7 @@
  * Output: store_packages/chatgpt-voyager-<ver>-chrome.zip
  *
  * Usage:
- *   bun run build:chrome           # produces dist_chrome/
+ *   npm run build:chrome:store     # pins the store OAuth ID, ignoring local overrides
  *   node scripts/pack-chrome.cjs   # produces the store zip
  */
 
@@ -53,6 +53,16 @@ addDir(dist, '');
 (async () => {
   // Check the archive entries CWS receives. The runtime dictionaries live under a different path.
   const manifest = JSON.parse(await zip.file('manifest.json').async('string'));
+  const sourceManifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'manifest.json'), 'utf8'));
+  const storeClientId = sourceManifest.oauth2?.client_id;
+  const requiredScope = 'https://www.googleapis.com/auth/drive.file';
+  if (typeof storeClientId !== 'string' || !storeClientId.endsWith('.apps.googleusercontent.com') ||
+      manifest.oauth2?.client_id !== storeClientId ||
+      manifest.oauth2?.scopes?.length !== 1 || manifest.oauth2.scopes[0] !== requiredScope ||
+      manifest.permissions?.includes('identity') ||
+      !manifest.optional_permissions?.includes('identity')) {
+    throw new Error('Refusing store ZIP: OAuth ID, scope, or optional identity permission does not match the store policy. Run npm run build:chrome:store.');
+  }
   if (manifest.version !== version || manifest.default_locale !== 'en' ||
       manifest.name !== '__MSG_extName__' || manifest.description !== '__MSG_extDescription__') {
     throw new Error('Rebuild dist_chrome: the version or localized manifest fields do not match.');

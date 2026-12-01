@@ -15,6 +15,7 @@ interface StarredHistoryProps {
 export function StarredHistory({ onClose }: StarredHistoryProps) {
   const { t } = useLanguage();
   const [messages, setMessages] = useState<StarredMessage[]>([]);
+  const [deleteError, setDeleteError] = useState('');
   const [loading, setLoading] = useState(true);
   const mainRef = useRef<HTMLDivElement | null>(null);
 
@@ -66,12 +67,14 @@ export function StarredHistory({ onClose }: StarredHistoryProps) {
 
   const handleDeleteMessage = async (message: StarredMessage, e: React.MouseEvent) => {
     e.stopPropagation();
+    setDeleteError('');
 
     try {
-      await StarredMessagesService.removeStarredMessage(message.conversationId, message.turnId);
+      await StarredMessagesService.removeStarredMessage(message.conversationId, message.turnId, message.conversationUrl);
       // Reload messages
       await loadStarredMessages();
     } catch (error) {
+      setDeleteError(t('starDeleteHostFailed'));
       console.error('Failed to delete starred message:', error);
     }
   };
@@ -114,6 +117,7 @@ export function StarredHistory({ onClose }: StarredHistoryProps) {
         ) : null}
       </header>
 
+      {deleteError && <p role="alert" className="px-3 py-1 text-[13px]">{deleteError}</p>}
       {/* Content */}
       <div ref={mainRef} className="gv-main pt-2 pb-4">
         {loading ? (

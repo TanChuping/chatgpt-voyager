@@ -238,3 +238,53 @@ describe('incremental selection mode', () => {
     },
   );
 });
+
+it('does not import rows from retained pages or a different conversation into the selected capture', async () => {
+  __resetConversationCaptureServiceForTests();
+  getConversationCaptureService().ingest(CONV_ID, api());
+  const hidden = document.createElement('section');
+  hidden.dataset.appShellActivePage = 'false';
+  const page = document.createElement('section');
+  page.dataset.appShellActivePage = 'true';
+  page.append(...document.querySelectorAll('article'));
+  document.body.append(hidden, page);
+  history.replaceState(null, '', '/c/' + CONV_ID);
+  enterSelectionMode(CONV_ID);
+  try {
+    hidden.append(host('hidden', 'assistant', 'another conversation'));
+    await new Promise(resolve => setTimeout(resolve, 55));
+    expect(hidden.querySelector('.gv-export-pick-checkbox')).toBeNull();
+    history.replaceState(null, '', '/c/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');
+    page.append(host('other', 'user', 'new conversation'));
+    await new Promise(resolve => setTimeout(resolve, 55));
+    const ids = getConversationCaptureService().getLatest(CONV_ID)?.messages.map(m => m.messageId) ?? [];
+    expect(ids).not.toContain('other');
+    expect(document.querySelector('.gv-export-pick-bar')).toBeNull();
+  } finally {
+    exitSelectionMode();
+    history.replaceState(null, '', '/');
+  }
+});
+
+it('attaches exactly one selector as domCompat first labels and then reuses a native message host', async () => {
+  document.body.replaceChildren();
+  __resetConversationCaptureServiceForTests();
+  getConversationCaptureService().ingest(CONV_ID, api());
+  enterSelectionMode(CONV_ID);
+  try {
+    const row = document.createElement('div');
+    document.body.append(row);
+    await new Promise(resolve => setTimeout(resolve, 40));
+    row.dataset.messageId = 'new-user';
+    row.dataset.messageAuthorRole = 'user';
+    row.textContent = 'question';
+    await new Promise(resolve => setTimeout(resolve, 70));
+    expect(row.querySelectorAll('.gv-export-pick-checkbox')).toHaveLength(1);
+    row.dataset.messageId = 'other-user';
+    await new Promise(resolve => setTimeout(resolve, 70));
+    const boxes = row.querySelectorAll<HTMLButtonElement>('.gv-export-pick-checkbox');
+    expect(boxes).toHaveLength(1);
+    boxes[0].click();
+    expect(boxes[0].dataset.selected).toBe('true');
+  } finally { exitSelectionMode(); }
+});

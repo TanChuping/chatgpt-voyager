@@ -1,6 +1,3 @@
-import { promptStorageService } from '@/core/services/StorageService';
-import { StorageKeys } from '@/core/types/common';
-
 export type PromptItem = {
   id: string;
   text: string;
@@ -18,6 +15,7 @@ export async function savePrompt(
   items: PromptItem[],
   candidate: PromptItem,
   editingId: string | null,
+  write: (items: PromptItem[]) => Promise<boolean>,
 ): Promise<SaveResult> {
   if (
     items.some(
@@ -33,8 +31,7 @@ export async function savePrompt(
     ? items.map((item) => (item.id === editingId ? candidate : item))
     : [candidate, ...items];
   try {
-    const result = await promptStorageService.set(StorageKeys.PROMPT_ITEMS, nextItems);
-    return result.success ? { status: 'saved', items: nextItems } : { status: 'failed' };
+    return await write(nextItems) ? { status: 'saved', items: nextItems } : { status: 'failed' };
   } catch {
     return { status: 'failed' };
   }

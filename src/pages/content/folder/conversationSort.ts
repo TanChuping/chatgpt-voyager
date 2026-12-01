@@ -2,6 +2,16 @@ import type { ConversationReference } from './types';
 
 export type ConversationSortMode = 'manual' | 'recent';
 
+/** Render one row per conversation without changing the historical bucket. */
+export function visibleConversationRows(rows: ConversationReference[]): ConversationReference[] {
+  const seen = new Set<string>();
+  return rows.filter(row => {
+    if (seen.has(row.conversationId)) return false;
+    seen.add(row.conversationId);
+    return true;
+  });
+}
+
 function getConversationSortTime(conversation: ConversationReference): number {
   return conversation.lastOpenedAt ?? conversation.addedAt ?? 0;
 }

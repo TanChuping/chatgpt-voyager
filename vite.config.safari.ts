@@ -6,6 +6,13 @@ import manifest from './manifest.json';
 import baseConfig, { baseBuildOptions, baseManifest } from './vite.config.base';
 
 const outDir = resolve(__dirname, 'dist_safari');
+const { oauth2: _unusedSafariOAuth2, ...safariBaseManifest } = baseManifest as ManifestV3Export & {
+  oauth2?: unknown;
+  optional_permissions?: string[];
+};
+const safariOptionalPermissions = (safariBaseManifest.optional_permissions ?? []).filter(
+  (permission) => permission !== 'identity',
+);
 
 // Environment variable to control Safari update check
 // Set to 'true' to enable update reminders for Safari builds
@@ -22,7 +29,10 @@ export default mergeConfig(
     plugins: [
       crx({
         manifest: {
-          ...baseManifest,
+          ...safariBaseManifest,
+          ...(safariOptionalPermissions.length
+            ? { optional_permissions: safariOptionalPermissions }
+            : { optional_permissions: undefined }),
           // Safari renders toolbar icons as template images (monochrome).
           // Use a transparent-background version so it doesn't appear as a solid square.
           action: {

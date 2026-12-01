@@ -35,6 +35,25 @@ describe('composer width (输入框宽度)', () => {
     stopEditInputWidthAdjuster();
   });
 
+  it('projects persisted pixels and a missing switch without writing on startup or sync updates', async () => {
+    vi.mocked(chrome.storage.sync.get).mockImplementation(((_keys, callback) =>
+      callback({ gptEditInputWidth: 960 })) as typeof chrome.storage.sync.get);
+    const { startEditInputWidthAdjuster } = await import('../index');
+    startEditInputWidthAdjuster();
+    const sheet = () => document.getElementById('gpt-voyager-edit-input-width')?.textContent;
+    expect(sheet()).toContain('* 0.8)');
+    expect(chrome.storage.sync.set).not.toHaveBeenCalled();
+    listeners[0]({ gptEditInputWidth: { newValue: 1080 } }, 'sync');
+    expect(sheet()).toContain('* 0.9)');
+    listeners[0]({ gvEditInputWidthEnabled: { newValue: false } }, 'sync');
+    expect(sheet()).toBeUndefined();
+    listeners[0]({ gvEditInputWidthEnabled: { oldValue: false } }, 'sync');
+    expect(sheet()).toContain('* 0.9)');
+    listeners[0]({ gptEditInputWidth: { newValue: 60 } }, 'sync');
+    expect(sheet()).toBeUndefined();
+    expect(chrome.storage.sync.set).not.toHaveBeenCalled();
+  });
+
   it('sizes the bottom composer, overriding the chat-width rule for it', async () => {
     const { startEditInputWidthAdjuster } = await import('../index');
     startEditInputWidthAdjuster();

@@ -3,7 +3,7 @@
  * Replaces direct localStorage and chrome.storage calls
  * Implements Repository pattern with type safety
  */
-import { ErrorCode, StorageError } from '../errors/AppError';
+import { ErrorCode, StorageError, StorageKeyMissingError } from '../errors/AppError';
 import type { Result, StorageKey } from '../types/common';
 import {
   hasValidExtensionContext,
@@ -54,7 +54,7 @@ abstract class BaseChromeStorageService implements IStorageService {
         this.logger.debug(`Key not found: ${key}`);
         return {
           success: false,
-          error: new StorageError(ErrorCode.STORAGE_READ_FAILED, `Key not found: ${key}`, { key }),
+          error: new StorageKeyMissingError(key),
         };
       }
 
@@ -247,7 +247,7 @@ export class LocalStorageService implements IStorageService {
         this.logger.debug(`Key not found: ${key}`);
         return {
           success: false,
-          error: new StorageError(ErrorCode.STORAGE_READ_FAILED, `Key not found: ${key}`, { key }),
+          error: new StorageKeyMissingError(key),
         };
       }
 

@@ -253,3 +253,18 @@ describe('whole export history hydrator', () => {
     expect(waits).toBe(6);
   });
 });
+
+it('collects the unmounted bottom of a DOM-only thread when export starts midway and restores the reading offset', async () => {
+  const container = document.createElement('div');
+  Object.defineProperties(container, {
+    clientHeight: {value: 650}, scrollHeight: {value: 1650}, scrollTop: {value: 500, writable: true}
+  });
+  const result = await hydrateConversationHistory({
+    scrollContainer: container,
+    collect: () => container.scrollTop >= 999 ? [live('last', 3)] :
+      container.scrollTop > 0 ? [live('middle', 2)] : [live('first', 1)],
+    wait: async () => {},
+  });
+  expect(result.messages.map(m => m.message.messageId)).toEqual(['first', 'middle', 'last']);
+  expect(container.scrollTop).toBe(500);
+});

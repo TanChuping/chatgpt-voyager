@@ -15,3 +15,9 @@ describe('isChatGptResponseGenerating', () => {
     expect(isChatGptResponseGenerating(root)).toBe(false);
   });
 });
+
+it('ignores a stop button left behind on an inactive ChatGPT page', () => {
+  document.body.innerHTML = '<section data-app-shell-active-page="false"><button data-testid="stop-button"></button></section><section data-app-shell-active-page="true"></section>';
+  expect(isChatGptResponseGenerating()).toBe(false);
+  document.body.replaceChildren();
+});

@@ -40,8 +40,9 @@ import {
 } from '../chatgptDom';
 import { CONVERSATION_ROW_SELECTOR } from '../shared/domCompat';
 import { findActivePageHeader } from '../shared/headerActionSlot';
+import { currentFolderPage, visibleOnFolderPage } from './activePage';
 import { trackAppShellRowDrag } from './appShellRowDrag';
-import { type ConversationSortMode, sortConversationsByPriority } from './conversationSort';
+import { type ConversationSortMode, sortConversationsByPriority, visibleConversationRows } from './conversationSort';
 import { setFolderDisclosure } from './disclosureMotion';
 import {
   type FloatingFabPos,
@@ -89,9 +90,11 @@ import {
 } from './nativeConversationBridge';
 import {
   type IFolderStorageAdapter,
+  FolderReadUnavailableError,
   createFolderStorageAdapter,
   isValidFolderData,
 } from './storage/FolderStorageAdapter';
+import { FolderEditConflict, mergeFolderEdits } from './storage/mergeFolderEdits';
 import type { ConversationReference, DragData, Folder, FolderData } from './types';
 
 const STORAGE_KEY = 'gvFolderData';
@@ -111,6 +114,10 @@ const MAX_FOLDER_DEPTH = 1;
 const FOLDER_NAME_SINGLE_CLICK_DELAY_MS = 220;
 const FLOATING_STORAGE_READ_TIMEOUT_MS = 1500;
 const FOLDER_NAVIGATION_CONFIRM_DELAY_MS = 300;
+const PLACEHOLDER_CONVERSATION_TITLES = new Set([
+  'ChatGPT', 'New chat', '新对话', '新對話', '新しいチャット', '새 채팅', 'Nuevo chat',
+  'Nouveau chat', 'Novo chat', 'Новый чат', 'محادثة جديدة', 'Neuer Chat',
+]);
 const FOLDER_SEARCH_DEBOUNCE_MS = 200;
 
 function areJsonValuesEqual(left: unknown, right: unknown): boolean {
@@ -232,6 +239,7 @@ export class FolderManager {
     }
   }
   private storage: IFolderStorageAdapter; // Storage adapter (Strategy Pattern)
+  private backupOffer: HTMLElement | null = null;
   private backupService: DataBackupService<FolderData>; // Multi-layer backup system
   private data: FolderData = { folders: [], folderContents: {} };
   private containerElement: HTMLElement | null = null;
@@ -300,7 +308,12 @@ export class FolderManager {
   private saveRequested = false;
   private saveDirty = false;
   private saveRevision = 0;
+  private loadGeneration = 0;
+  private committedFolderData: FolderData | null = null;
+  private reloadAfterSave = false;
+  private navigationRequest = 0;
   private pendingSaveSnapshot: {
+    base: FolderData | null;
     key: string;
     data: FolderData;
     revision: number;
@@ -335,6 +348,7 @@ export class FolderManager {
   private sidebarClickListener: ((e: Event) => void) | null = null;
   private sidebarClickListenerOwner: HTMLElement | null = null;
   private conversationMenuClickListener: ((event: Event) => void) | null = null;
+  private hostFolderListener: ((event: StorageEvent) => void) | null = null;
   private storageChangeListener:
     | ((changes: Record<string, browser.Storage.StorageChange>, areaName: string) => void)
     | null = null;
@@ -497,6 +511,8 @@ export class FolderManager {
    * Clears all pending deletion timers and observers
    */
   destroy(): void {
+    this.backupOffer?.remove();
+    this.backupOffer = null;
     this.debug('Destroying FolderManager - cleaning up resources');
     this.isDestroyed = true;
     this.cancelSidebarWait();
@@ -591,6 +607,10 @@ export class FolderManager {
       this.conversationMenuClickListener = null;
     }
 
+    if (this.hostFolderListener) {
+      window.removeEventListener('storage', this.hostFolderListener);
+      this.hostFolderListener = null;
+    }
     if (this.storageChangeListener) {
       browser.storage.onChanged.removeListener(this.storageChangeListener);
       this.storageChangeListener = null;
@@ -1960,7 +1980,7 @@ export class FolderManager {
     }
 
     // Render root level folders (sorted)
-    const rootFolders = this.data.folders.filter((f) => f.parentId === null);
+    const rootFolders = this.data.folders.filter((f) => f.parentId == null);
     const sortedRootFolders = this.sortFolders(rootFolders);
     let rootFolderIndex = 0;
     if (!isSearchActive) list.appendChild(this.createReorderGap('__root__', 'folder', 0));
@@ -2190,15 +2210,15 @@ export class FolderManager {
 
     // Try to sync title from native conversation
     // Decide what title to display, respecting manual renames and hidden native list
-    let displayTitle = conv.title;
-    if (!conv.customTitle) {
-      const syncedTitle = this.syncConversationTitleFromNative(conv.conversationId);
-      if (syncedTitle && syncedTitle !== conv.title) {
+    const syncedTitle = conv.customTitle ? null : this.syncConversationTitleFromNative(conv.conversationId);
+    const displayTitle = syncedTitle || conv.title || '';
+    if (syncedTitle && typeof conv.title === 'string' && syncedTitle !== conv.title) {
+      // Native title followers can track changes. The single displayed row of
+      // an ambiguous historical ID cannot authorize edits to either copy.
+      const rows = this.data.folderContents[folderId] ?? [];
+      if (rows.filter(row => row.conversationId === conv.conversationId).length === 1) {
         conv.title = syncedTitle;
-        displayTitle = syncedTitle;
-        // Buffer title updates during render to avoid multiple rapid saves
         this.pendingTitleUpdates.set(conv.conversationId, syncedTitle);
-        this.debug('Buffered title update for:', conv.conversationId);
       }
     }
 
@@ -3166,7 +3186,7 @@ export class FolderManager {
         const title = this.syncConversationTitleFromNative(id);
         if (!title) continue;
         for (const conversations of Object.values(this.data.folderContents)) {
-          for (const conversation of conversations) {
+          for (const conversation of visibleConversationRows(conversations)) {
             if (
               this.normalizeConversationId(conversation.conversationId) !==
                 this.normalizeConversationId(id) ||
@@ -4045,24 +4065,31 @@ export class FolderManager {
     targetParentId: string,
     insertIndex: number,
   ): void {
+    // A gap belongs to the displayed list. Hidden historical duplicates have
+    // no position in that list, so renumbering either raw bucket is ambiguous.
+    const buckets = new Set([sourceParentId, targetParentId]);
+    for (const id of buckets) {
+      const rows = this.data.folderContents[id] ?? [];
+      if (visibleConversationRows(rows).length !== rows.length) return;
+    }
     if (!this.data.folderContents[targetParentId]) {
       this.data.folderContents[targetParentId] = [];
     }
 
     const movingConvs: ConversationReference[] = [];
 
-    // Deduplicate conversation IDs to prevent duplicates from cross-folder selection
-    const uniqueIds = [...new Set(conversationIds)];
-
-    // Collect conversation references
-    for (const convId of uniqueIds) {
-      const sourceList = this.data.folderContents[sourceParentId];
-      if (!sourceList) continue;
-      const conv = sourceList.find((c) => c.conversationId === convId);
-      if (conv) movingConvs.push(conv);
+    const sourceList = this.data.folderContents[sourceParentId] ?? [];
+    const selectedIds = new Set(conversationIds);
+    const destinationIds = new Set(
+      sourceParentId === targetParentId ? [] : this.data.folderContents[targetParentId].map(c => c.conversationId),
+    );
+    for (const reference of sourceList) {
+      if (selectedIds.has(reference.conversationId) && !destinationIds.has(reference.conversationId)) {
+        movingConvs.push(reference);
+      }
     }
-
-    if (movingConvs.length === 0) return;
+    if (!movingConvs.length) return;
+    const movingIds = new Set(movingConvs.map(c => c.conversationId));
 
     // When reordering within the same folder, insertIndex is based on the original
     // sorted list (which includes the dragged items). After removal, indices shift.
@@ -4075,7 +4102,7 @@ export class FolderManager {
         ),
       );
       let adjustment = 0;
-      for (const convId of conversationIds) {
+      for (const convId of movingIds) {
         const origIdx = originalSorted.findIndex((c) => c.conversationId === convId);
         if (origIdx >= 0 && origIdx < insertIndex) {
           adjustment++;
@@ -4086,9 +4113,8 @@ export class FolderManager {
 
     // Remove from source
     if (this.data.folderContents[sourceParentId]) {
-      const removeSet = new Set(conversationIds);
       this.data.folderContents[sourceParentId] = this.data.folderContents[sourceParentId].filter(
-        (c) => !removeSet.has(c.conversationId),
+        (c) => !movingIds.has(c.conversationId),
       );
       // Reassign sortIndex in source if it changed
       if (sourceParentId !== targetParentId) {
@@ -4102,7 +4128,7 @@ export class FolderManager {
     // Get target starred group info for proper insertion
     const isStarred = movingConvs[0].starred ?? false;
     const targetList = this.data.folderContents[targetParentId].filter(
-      (c) => !conversationIds.includes(c.conversationId),
+      (c) => !movingIds.has(c.conversationId),
     );
     this.data.folderContents[targetParentId] = targetList;
 
@@ -4142,6 +4168,11 @@ export class FolderManager {
       dragData,
     });
 
+    if (dragData.sourceFolderId) {
+      const source = this.data.folderContents[dragData.sourceFolderId]?.find(row => row.conversationId === dragData.conversationId);
+      if (source && dragData.sourceFolderId !== folderId) this.addConversationsToFolder(folderId, [source], dragData.sourceFolderId);
+      return;
+    }
     if (!this.data.folderContents[folderId]) {
       this.data.folderContents[folderId] = [];
     }
@@ -4173,15 +4204,6 @@ export class FolderManager {
     this.data.folderContents[folderId].push(conv);
     this.debug('Conversation added. Total in folder:', this.data.folderContents[folderId].length);
 
-    // If this was dragged from another folder, remove it from the source
-    if (dragData.sourceFolderId && dragData.sourceFolderId !== folderId) {
-      this.debug('Moving from folder:', dragData.sourceFolderId);
-      this.removeConversationFromFolder(dragData.sourceFolderId, dragData.conversationId!);
-      // Note: removeConversationFromFolder calls saveData() and refresh(), so we don't need to call them again
-      // Folder→folder move is not a "first archive"; skip the nudge.
-      return;
-    }
-
     // Save immediately before refresh to persist data
     this.saveData();
     this.refresh();
@@ -4205,13 +4227,18 @@ export class FolderManager {
     }
 
     let addedCount = 0;
-    const conversationsToRemove: string[] = [];
+    const conversationsToRemove = new Set<ConversationReference>();
     let maxSortIndex = this.data.folderContents[folderId].reduce(
       (max, c) => Math.max(max, c.sortIndex ?? -1),
       -1,
     );
 
-    conversations.forEach((conv) => {
+    const sourceEntries = sourceFolderId ? this.data.folderContents[sourceFolderId] ?? [] : null;
+    conversations.forEach((dragged) => {
+      const conv = sourceEntries
+        ? sourceEntries.find(item => item.conversationId === dragged.conversationId)
+        : dragged;
+      if (!conv) return;
       // Check if conversation is already in this folder
       const exists = this.data.folderContents[folderId].some(
         (c) => c.conversationId === conv.conversationId,
@@ -4222,8 +4249,8 @@ export class FolderManager {
         // Create a copy with updated timestamp
         const newConv: ConversationReference = {
           ...conv,
-          title: this.resolveConversationTitle(conv.conversationId, conv.title),
-          addedAt: Date.now(),
+          title: sourceEntries || conv.customTitle ? conv.title : this.resolveConversationTitle(conv.conversationId, conv.title),
+          addedAt: sourceEntries ? conv.addedAt : Date.now(),
           sortIndex: maxSortIndex,
         };
 
@@ -4232,7 +4259,7 @@ export class FolderManager {
 
         // Track conversations to remove from source folder
         if (sourceFolderId && sourceFolderId !== folderId) {
-          conversationsToRemove.push(conv.conversationId);
+          conversationsToRemove.add(conv);
         }
       }
     });
@@ -4243,13 +4270,11 @@ export class FolderManager {
     );
 
     // Remove from source folder if moving
-    if (sourceFolderId && sourceFolderId !== folderId && conversationsToRemove.length > 0) {
+    if (sourceFolderId && sourceFolderId !== folderId && conversationsToRemove.size > 0) {
       this.debug('Removing conversations from source folder:', sourceFolderId);
-      conversationsToRemove.forEach((convId) => {
-        this.data.folderContents[sourceFolderId] = this.data.folderContents[sourceFolderId].filter(
-          (c) => c.conversationId !== convId,
-        );
-      });
+      this.data.folderContents[sourceFolderId] = this.data.folderContents[sourceFolderId].filter(
+        row => !conversationsToRemove.has(row),
+      );
     }
 
     // Save immediately before refresh to persist data
@@ -4412,11 +4437,10 @@ export class FolderManager {
   }
 
   private removeConversationFromFolder(folderId: string, conversationId: string): void {
-    if (!this.data.folderContents[folderId]) return;
-
-    this.data.folderContents[folderId] = this.data.folderContents[folderId].filter(
-      (c) => c.conversationId !== conversationId,
-    );
+    const rows = this.data.folderContents[folderId];
+    const index = rows?.findIndex(row => row.conversationId === conversationId) ?? -1;
+    if (index < 0) return;
+    rows.splice(index, 1);
 
     this.saveData();
     this.refresh();
@@ -4436,9 +4460,8 @@ export class FolderManager {
     const folderId = this.multiSelectFolderId;
     if (!this.data.folderContents[folderId]) return;
 
-    this.data.folderContents[folderId] = this.data.folderContents[folderId].filter(
-      (c) => !this.selectedConversations.has(c.conversationId),
-    );
+    const selected = new Set(this.getSelectedConversationsData(folderId));
+    this.data.folderContents[folderId] = this.data.folderContents[folderId].filter(row => !selected.has(row));
 
     this.saveData();
 
@@ -5400,22 +5423,10 @@ export class FolderManager {
     }
   }
 
-  private getSelectedConversationsData(_folderId: string): ConversationReference[] {
-    const result: ConversationReference[] = [];
-    const seen = new Set<string>();
-
-    // Collect from all folders since selection can span folders
-    for (const fId in this.data.folderContents) {
-      const conversations = this.data.folderContents[fId];
-      conversations.forEach((conv) => {
-        if (this.selectedConversations.has(conv.conversationId) && !seen.has(conv.conversationId)) {
-          seen.add(conv.conversationId);
-          result.push(conv);
-        }
-      });
-    }
-
-    return result;
+  private getSelectedConversationsData(folderId: string): ConversationReference[] {
+    return visibleConversationRows(this.data.folderContents[folderId] ?? []).filter(
+      (conversation) => this.selectedConversations.has(conversation.conversationId),
+    );
   }
 
   private renameConversation(
@@ -5958,33 +5969,9 @@ export class FolderManager {
     targetFolderId: string,
     conv: ConversationReference,
   ): void {
-    // Remove from source folder
-    if (this.data.folderContents[sourceFolderId]) {
-      this.data.folderContents[sourceFolderId] = this.data.folderContents[sourceFolderId].filter(
-        (c) => c.conversationId !== conv.conversationId,
-      );
+    if (sourceFolderId !== targetFolderId) {
+      this.addConversationsToFolder(targetFolderId, [conv], sourceFolderId);
     }
-
-    // Add to target folder
-    if (!this.data.folderContents[targetFolderId]) {
-      this.data.folderContents[targetFolderId] = [];
-    }
-
-    // Check if conversation already exists in target folder
-    const existingIndex = this.data.folderContents[targetFolderId].findIndex(
-      (c) => c.conversationId === conv.conversationId,
-    );
-
-    if (existingIndex === -1) {
-      // Add with updated timestamp
-      this.data.folderContents[targetFolderId].push({
-        ...conv,
-        addedAt: Date.now(),
-      });
-    }
-
-    this.saveData();
-    this.refresh();
   }
 
   public addConversationToFolderFromNative(
@@ -6091,7 +6078,9 @@ export class FolderManager {
     textarea.maxLength = MAX_CHARS;
     textarea.rows = 7;
     textarea.placeholder = this.t('folderAsProject_setInstructions');
-    textarea.value = folder.instructions ?? '';
+    const originalInstructions = folder.instructions ?? '';
+    let expectedInstructions = originalInstructions;
+    textarea.defaultValue = originalInstructions;
 
     const charCount = document.createElement('div');
     charCount.className = 'gv-fi-char-count';
@@ -6101,6 +6090,14 @@ export class FolderManager {
     });
 
     // 鈹€鈹€ Actions 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
+
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    status.hidden = true;
+    const showStatus = (message: string) => {
+      status.textContent = this.t(message);
+      status.hidden = false;
+    };
 
     const actions = document.createElement('div');
     actions.className = 'gv-fi-actions';
@@ -6117,10 +6114,33 @@ export class FolderManager {
     saveBtn.textContent = this.t('pm_save');
     saveBtn.addEventListener('click', async () => {
       const trimmed = textarea.value.trim();
-      folder.instructions = trimmed || undefined;
-      folder.updatedAt = Date.now();
-      await this.saveData();
-      overlay.remove();
+      if (trimmed === originalInstructions.trim() && expectedInstructions === originalInstructions) {
+        overlay.remove();
+        return;
+      }
+      const current = this.data.folders.find((item) => item.id === folderId);
+      if (!current) {
+        showStatus('folderInstructionsRemovedBeforeSave');
+        return;
+      }
+      const currentInstructions = current.instructions ?? '';
+      if (currentInstructions !== expectedInstructions) {
+        expectedInstructions = currentInstructions;
+        showStatus('folderInstructionsChangedBeforeSave');
+        return;
+      }
+      current.instructions = trimmed || undefined;
+      current.updatedAt = Date.now();
+      expectedInstructions = trimmed;
+      saveBtn.disabled = true;
+      try {
+        if (await this.saveData()) overlay.remove();
+        else showStatus('pm_save_failed');
+      } catch {
+        showStatus('pm_save_failed');
+      } finally {
+        saveBtn.disabled = false;
+      }
     });
 
     actions.appendChild(cancelBtn);
@@ -6131,6 +6151,7 @@ export class FolderManager {
     dialog.appendChild(titleEl);
     dialog.appendChild(textarea);
     dialog.appendChild(charCount);
+    dialog.appendChild(status);
     dialog.appendChild(actions);
     overlay.appendChild(dialog);
     document.body.appendChild(overlay);
@@ -6333,7 +6354,7 @@ export class FolderManager {
       if (nativeTitle && nativeTitle !== title) staleTitles.add(nativeTitle);
     }
     for (const conversations of Object.values(this.data.folderContents)) {
-      for (const conversation of conversations) {
+      for (const conversation of visibleConversationRows(conversations)) {
         const candidateId = this.normalizeConversationId(conversation.conversationId);
         const urlId = extractChatGptConversationIdFromUrl(conversation.url);
         if (candidateId !== normalizedId && urlId !== normalizedId) continue;
@@ -6341,7 +6362,7 @@ export class FolderManager {
         hasNativeFollower = true;
         if (conversation.title === title) continue;
 
-        if (conversation.title.trim()) staleTitles.add(conversation.title.trim());
+        if (conversation.title?.trim()) staleTitles.add(conversation.title.trim());
         conversation.title = title;
         conversation.updatedAt = updatedAt;
         updated = true;
@@ -6384,10 +6405,10 @@ export class FolderManager {
 
     for (const folderId in this.data.folderContents) {
       const conversations = this.data.folderContents[folderId];
-      for (const conv of conversations) {
+      for (const conv of visibleConversationRows(conversations)) {
         // Match by conversation ID (check both direct match and URL match)
         if (
-          (conv.conversationId === conversationId || conv.url.includes(conversationId)) &&
+          this.isSameConversation(conversationId, conv) &&
           !conv.customTitle
         ) {
           conv.title = newTitle;
@@ -6419,10 +6440,9 @@ export class FolderManager {
       const conversations = this.data.folderContents[folderId];
       const initialLength = conversations.length;
 
-      // Filter out the deleted conversation
-      this.data.folderContents[folderId] = conversations.filter(
-        (conv) => conv.conversationId !== conversationId && !conv.url.includes(conversationId),
-      );
+      const selected = new Set(visibleConversationRows(conversations)
+        .filter(row => this.isSameConversation(conversationId, row)));
+      this.data.folderContents[folderId] = conversations.filter(row => !selected.has(row));
 
       if (this.data.folderContents[folderId].length < initialLength) {
         removed = true;
@@ -6517,158 +6537,78 @@ export class FolderManager {
   }
 
   /**
-   * Ensures data integrity by validating and repairing the folder data structure.
-   * This method is called by both loadData() and saveData() to maintain consistency.
-   */
-  private ensureDataIntegrity(): void {
-    // Ensure folderContents object exists
-    if (!this.data.folderContents) {
-      this.data.folderContents = {};
-      this.debugWarn('folderContents was missing, initialized');
-    }
-
-    // Ensure folders array exists
-    if (!this.data.folders) {
-      this.data.folders = [];
-      this.debugWarn('folders was missing, initialized');
-    }
-
-    // Ensure all folders have a folderContents entry (even if empty)
-    // This is critical for empty folders to persist correctly
-    this.data.folders.forEach((folder) => {
-      if (!this.data.folderContents[folder.id]) {
-        this.data.folderContents[folder.id] = [];
-        this.debugWarn(`Initialized missing folderContents for folder: ${folder.name}`);
-      }
-    });
-
-    // Deduplicate conversations within each folder
-    for (const folderId of Object.keys(this.data.folderContents)) {
-      const convs = this.data.folderContents[folderId];
-      const seen = new Set<string>();
-      const deduped = convs.filter((c) => {
-        if (seen.has(c.conversationId)) return false;
-        seen.add(c.conversationId);
-        return true;
-      });
-      if (deduped.length < convs.length) {
-        this.debugWarn(
-          `Removed ${convs.length - deduped.length} duplicate conversations in folder: ${folderId}`,
-        );
-        this.data.folderContents[folderId] = deduped;
-      }
-    }
-
-    // Ensure all items have sortIndex for manual ordering
-    this.ensureSortIndices();
-  }
-
-  /**
-   * Assign sortIndex to folders and conversations that don't have one yet.
-   * Uses current sort order so existing users see no change on upgrade.
-   */
-  private ensureSortIndices(): void {
-    // Group folders by parent
-    const foldersByParent = new Map<string, Folder[]>();
-    for (const folder of this.data.folders) {
-      const parentKey = folder.parentId ?? '__root__';
-      if (!foldersByParent.has(parentKey)) foldersByParent.set(parentKey, []);
-      foldersByParent.get(parentKey)!.push(folder);
-    }
-
-    // Assign sortIndex to folders missing it, preserving current name-based order
-    for (const siblings of foldersByParent.values()) {
-      const needsIndex = siblings.some((f) => f.sortIndex == null);
-      if (!needsIndex) continue;
-
-      // Sort by current logic (pinned state ignored here 鈥?sortIndex is within same pinned group)
-      const sorted = [...siblings].sort((a, b) =>
-        a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
-      );
-      sorted.forEach((folder, i) => {
-        if (folder.sortIndex == null) folder.sortIndex = i;
-      });
-    }
-
-    // Assign sortIndex to conversations missing it, preserving current time-based order
-    for (const [, conversations] of Object.entries(this.data.folderContents)) {
-      const needsIndex = conversations.some((c) => c.sortIndex == null);
-      if (!needsIndex) continue;
-
-      const sorted = [...conversations].sort((a, b) => {
-        const aTime = a.lastOpenedAt ?? a.addedAt ?? 0;
-        const bTime = b.lastOpenedAt ?? b.addedAt ?? 0;
-        return bTime - aTime;
-      });
-      sorted.forEach((conv, i) => {
-        // The sorted array contains the original conversation objects; integrity
-        // validation already removed duplicate IDs. Avoid searching the whole
-        // folder again for each old conversation that needs an order index.
-        if (conv.sortIndex == null) conv.sortIndex = i;
-      });
-    }
-  }
-
-  /**
    * Load folder data from storage (async, browser-agnostic)
    * Uses storage adapter for automatic Safari/non-Safari handling
    */
   private async loadData(): Promise<void> {
+    const generation = ++this.loadGeneration;
+    const revision = this.saveRevision;
+    const key = this.activeStorageKey;
+    const isCurrent = () => generation === this.loadGeneration && revision === this.saveRevision &&
+      key === this.activeStorageKey && !this.isDestroyed;
     try {
-      let loadedData = await this.storage.loadData(this.activeStorageKey);
+      let loadedData = await this.storage.loadData(key);
+      if (!isCurrent()) return;
 
       if (!loadedData && this.accountIsolationEnabled && this.activeStorageKey !== STORAGE_KEY) {
         loadedData = await this.migrateLegacyFolderDataToScopedStorage();
       }
 
+      if (!isCurrent()) return;
+      this.backupOffer?.remove();
+      this.backupOffer = null;
       if (loadedData && isValidFolderData(loadedData)) {
+        this.committedFolderData = this.cloneFolderData(loadedData);
         this.data = loadedData;
 
-        // Validate and repair data integrity
-        this.ensureDataIntegrity();
-
-        // Clean up orphaned folderContents (folders that no longer exist)
-        const validFolderIds = new Set(this.data.folders.map((f) => f.id));
-        validFolderIds.add(ROOT_CONVERSATIONS_ID); // Keep root conversations
-        Object.keys(this.data.folderContents).forEach((folderId) => {
-          if (!validFolderIds.has(folderId)) {
-            this.debugWarn(`Removing orphaned folderContents for: ${folderId}`);
-            delete this.data.folderContents[folderId];
-          }
-        });
-
-        // Create primary backup on successful load
-        await this.backupService.createPrimaryBackup(this.data);
-
-        this.debug('Data loaded and validated successfully');
       } else if (loadedData) {
-        // Data exists but validation failed - this is a real corruption case
-        console.warn(
-          '[FolderManager] Storage returned invalid data structure, attempting recovery from backup',
-        );
-        const recovered = await this.attemptDataRecovery({
-          reason: 'corrupted',
-          originalData: loadedData,
-        });
-        if (!recovered) throw new Error('Folder data is corrupted and no backup could be restored');
+        throw new FolderReadUnavailableError('Unknown folder format');
       } else {
         // No data found - likely a first-time user
         console.log(
           '[FolderManager] No folder data found, initializing empty state (likely first-time user)',
         );
         this.data = { folders: [], folderContents: {} };
+        this.committedFolderData = this.cloneFolderData(this.data);
         // No notification needed - this is expected for new users
       }
     } catch (error) {
+      if (!isCurrent()) return;
       console.error('[FolderManager] Load data error:', error);
-
-      // CRITICAL: Do NOT clear data on error - this causes data loss!
-      // Instead, try to recover from backup or keep existing data
-      const recovered = await this.attemptDataRecovery(error);
-      if (!recovered) {
-        throw error;
+      if (error instanceof FolderReadUnavailableError) {
+        const recovered = this.backupService.recoverFromBackup();
+        if (recovered) {
+          await this.loadFolderEnabledSetting();
+          if (isCurrent() && this.folderEnabled) this.offerBackupDownload(recovered);
+        }
       }
+      throw error;
     }
+  }
+
+  /** Recovery bytes remain exportable without mounting an editable backup
+   * as the live folder library or saving it over an unreadable primary. */
+  private offerBackupDownload(recovered: FolderData): void {
+    this.backupOffer?.remove();
+    const notice = document.createElement('section');
+    notice.className = 'gv-notification gv-notification-info show';
+    notice.setAttribute('role', 'status');
+    notice.textContent = this.t('folderReadonlyBackup');
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.textContent = this.t('transferRecovery');
+    download.onclick = () => {
+      const payload = FolderImportExportService.exportToPayload(
+        recovered as unknown as Parameters<typeof FolderImportExportService.exportToPayload>[0]);
+      FolderImportExportService.downloadJSON(payload);
+    };
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = this.t('announcementClose');
+    close.onclick = () => { notice.remove(); this.backupOffer = null; };
+    notice.append(' ', download, ' ', close);
+    document.body.appendChild(notice);
+    this.backupOffer = notice;
   }
 
   private cloneFolderData(data: FolderData): FolderData {
@@ -6775,53 +6715,6 @@ export class FolderManager {
   }
 
   /**
-   * Attempt to recover data when loadData() encounters corrupted data or errors.
-   * This method is only called when there's an actual problem (not for first-time users).
-   * Priority: extension-private backup (primary/emergency/legacy beforeUnload) > keep existing data
-   */
-  private async attemptDataRecovery(error: unknown): Promise<boolean> {
-    console.warn('[FolderManager] Attempting data recovery after load failure');
-
-    // Step 1: Try extension-private backups (primary, emergency, legacy beforeUnload).
-    const recovered = await this.backupService.recoverFromBackup();
-    if (recovered && isValidFolderData(recovered)) {
-      this.data = recovered;
-      this.ensureDataIntegrity();
-      console.warn('[FolderManager] Data recovered from extension-private backup');
-      this.showNotificationByLevel(this.t('folderManager_dataRecoveredFromBackup'), 'warning');
-      // Save recovered data to persistent storage
-      return await this.saveData();
-    }
-
-    // Step 2: If current this.data already has valid structure, keep it
-    if (isValidFolderData(this.data) && this.data.folders.length > 0) {
-      console.warn('[FolderManager] Keeping existing in-memory data after load error');
-      this.ensureDataIntegrity();
-      return true;
-    }
-
-    // Step 3: Last resort - initialize empty data and log critical error
-    console.error('[FolderManager] CRITICAL: Unable to recover data, initializing empty state');
-    console.error('[FolderManager] Original error:', error);
-    this.data = { folders: [], folderContents: {} };
-
-    // Show user notification about data loss
-    this.showDataLossNotification();
-    return false;
-  }
-
-  /**
-   * Show notification to user about potential data loss
-   */
-  private showDataLossNotification(): void {
-    this.showNotificationByLevel(
-      getTranslationSync('folderManager_dataLossWarning') ||
-        'Warning: Failed to load folder data. Please check your browser console for details.',
-      'error',
-    );
-  }
-
-  /**
    * Show a notification to the user with customizable level
    */
   private showNotificationByLevel(
@@ -6872,7 +6765,11 @@ export class FolderManager {
   }
 
   hasPendingFolderEdits(): boolean {
-    return this.saveDirty || this.saveRequested || !!this.savePromise || this.pendingTitleUpdates.size > 0;
+    if (this.saveDirty || this.saveRequested || this.savePromise || this.pendingTitleUpdates.size) {
+      return true;
+    }
+    const editors = document.querySelectorAll<HTMLTextAreaElement>('.gv-fi-overlay .gv-fi-textarea');
+    return Array.from(editors).some((editor) => editor.value !== editor.defaultValue);
   }
 
   /**
@@ -6883,9 +6780,9 @@ export class FolderManager {
     // Every mutation contributes an immutable latest snapshot. Concurrent
     // callers share one drain promise; none are rejected merely because an
     // older write is still in flight.
-    this.ensureDataIntegrity();
     const revision = ++this.saveRevision;
     this.pendingSaveSnapshot = {
+      base: this.committedFolderData,
       key: this.activeStorageKey,
       data: this.cloneFolderData(this.data),
       revision,
@@ -6927,6 +6824,10 @@ export class FolderManager {
 
     const fullyFlushed = latestSuccess && !this.saveDirty && !this.saveRequested;
     if (fullyFlushed) {
+      if (this.reloadAfterSave) {
+        this.reloadAfterSave = false;
+        void this.reloadFoldersFromStorage();
+      }
       try {
         this.floatingPanelHandle?.update(this.data);
       } catch (error) {
@@ -6939,45 +6840,57 @@ export class FolderManager {
   }
 
   private async persistFolderSnapshot(request: {
+    base: FolderData | null;
     key: string;
     data: FolderData;
     revision: number;
   }): Promise<boolean> {
-    try {
-      await this.backupService.createEmergencyBackup(request.data);
+    const commit = async () => {
+      let expected: FolderData | null | undefined;
+      let next = request.data;
+      if (request.base) {
+        const stored = this.storage.loadForUpdate
+          ? await this.storage.loadForUpdate(request.key)
+          : await this.storage.loadData(request.key);
+        expected = stored;
+        const current = stored ?? { folders: [], folderContents: {} };
+        next = mergeFolderEdits(request.base, request.data, current);
+      }
 
-      if (
-        request.data.folders.length === 0 &&
-        Object.keys(request.data.folderContents).length === 0
-      ) {
-        const existingData = await this.storage.loadData(request.key);
-        if (
-          existingData &&
-          (existingData.folders.length > 0 || Object.keys(existingData.folderContents).length > 0)
-        ) {
-          console.warn(
-            '[FolderManager] WARNING: Attempting to save empty data over existing non-empty data',
-          );
-          console.warn('[FolderManager] This may indicate a bug.');
+      await this.backupService.createEmergencyBackup(next);
+      let saved = await this.storage.saveData(request.key, next, expected);
+      if (!saved) saved = await this.storage.saveData(request.key, next, expected);
+      if (!saved) return false;
+
+      if (request.key === this.activeStorageKey) {
+        const pending = this.pendingSaveSnapshot;
+        if (pending && pending !== request && pending.key === request.key) {
+          // The queued UI snapshot descends from our previous local draft.
+          // Remote fields merged into the first commit are not local deletions.
+          pending.base = request.data;
+          this.committedFolderData = request.data;
+        } else {
+          this.committedFolderData = this.cloneFolderData(next);
+          if (request.revision === this.saveRevision && !areJsonValuesEqual(next, request.data)) {
+            this.data = this.cloneFolderData(next);
+            this.renderAllFolders();
+          }
         }
       }
-
-      let success = await this.storage.saveData(request.key, request.data);
-      if (!success) {
-        console.warn('[FolderManager] Save failed, retrying once...');
-        success = await this.storage.saveData(request.key, request.data);
-      }
-
-      if (!success) {
-        console.error('[FolderManager] Save failed after retry');
-        return false;
-      }
-
-      await this.backupService.createPrimaryBackup(request.data);
-      this.debug('Data snapshot saved successfully');
+      await this.backupService.createPrimaryBackup(next);
       return true;
+    };
+    try {
+      const locks = globalThis.navigator?.locks;
+      return locks
+        ? await locks.request(`gpt-voyager.folder-write:${request.key}`, commit)
+        : await commit();
     } catch (error) {
-      console.error('[FolderManager] Save data error:', error);
+      if (error instanceof FolderEditConflict) {
+        this.showNotificationByLevel(this.t('folderConcurrentEdit'), 'error');
+      } else {
+        console.error('[FolderManager] Folder save failed:', error);
+      }
       return false;
     }
   }
@@ -7345,41 +7258,30 @@ export class FolderManager {
       }
       // Listen for folder data changes from local import/restore actions.
       if (areaName === 'local' && changes[this.activeStorageKey]) {
-        const changedValue = changes[this.activeStorageKey].newValue;
-        let changedData: FolderData | null = null;
-        try {
-          const decoded =
-            typeof changedValue === 'string' ? JSON.parse(changedValue) : changedValue;
-          changedData = isValidFolderData(decoded) ? decoded : null;
-        } catch {
-          changedData = null;
-        }
-
-        if (changedData && areJsonValuesEqual(changedData, this.data)) {
-          this.debug('Ignoring matching folder storage echo');
-          return;
-        }
-
-        if (this.savePromise || this.saveDirty) {
-          // Never let an older self-write (or an external write racing our
-          // verified flush) replace newer in-memory CRUD. Re-queue the latest
-          // immutable snapshot so local state remains authoritative.
-          this.debug('Folder data changed during a pending save; re-queueing latest snapshot');
-          void this.saveData();
-          return;
-        }
-
-        this.debug('Folder data changed in chrome.storage.local, reloading...');
-        void this.reloadFoldersFromStorage();
+        this.handleFolderStorageChange(changes[this.activeStorageKey].newValue);
       }
     };
     browser.storage.onChanged.addListener(this.storageChangeListener);
+    this.hostFolderListener = (event) => {
+      if (event.storageArea !== localStorage || (event.key !== this.activeStorageKey && event.key !== null)) return;
+      this.handleFolderStorageChange(event.newValue);
+    };
+    window.addEventListener('storage', this.hostFolderListener);
     const refreshLanguage = () => this.updateHeaderLanguageText();
     window.addEventListener('voyager:language-changed', refreshLanguage);
     this.cleanupTasks.push(() => window.removeEventListener('voyager:language-changed', refreshLanguage));
+  }
 
-    // Perform migration from legacy settings
-    void this.performMigration();
+  private handleFolderStorageChange(value: unknown): void {
+    try {
+      const row = typeof value === 'string' ? JSON.parse(value) : value;
+      if (isValidFolderData(row) && areJsonValuesEqual(row, this.data)) return;
+    } catch { /* Let the adapter read all existing sources without changing any of them. */ }
+    if (this.savePromise || this.saveDirty) {
+      this.reloadAfterSave = true;
+      return;
+    }
+    void this.reloadFoldersFromStorage();
   }
 
   /**
@@ -7394,27 +7296,12 @@ export class FolderManager {
     try {
       await this.loadData();
       this.renderAllFolders();
+      this.floatingPanelHandle?.update(this.data);
       this.debug('Folders reloaded from storage');
       return true;
     } catch (error) {
       console.error('[FolderManager] Failed to reload folders:', error);
       return false;
-    }
-  }
-
-  /**
-   * Migrate legacy settings
-   */
-  private async performMigration(): Promise<void> {
-    try {
-      const result = await chrome.storage.local.get('gvSyncMode');
-      // Migration: Auto sync is deprecated, switch to manual
-      if (result.gvSyncMode === 'auto') {
-        console.log('[FolderManager] Migrating legacy "auto" sync mode to "manual"');
-        await chrome.storage.local.set({ gvSyncMode: 'manual' });
-      }
-    } catch (error) {
-      console.error('[FolderManager] Migration failed:', error);
     }
   }
 
@@ -7511,7 +7398,7 @@ export class FolderManager {
 
     if (cleanId && cleanId === cleanStoredId) return true;
 
-    if (cleanId && cleanId.length > 8 && conversation.url.includes(cleanId)) return true;
+    if (cleanId && conversation.url && extractChatGptConversationIdFromUrl(conversation.url) === cleanId) return true;
 
     return false;
   }
@@ -7522,7 +7409,7 @@ export class FolderManager {
 
     for (const folderId in this.data.folderContents) {
       const conversations = this.data.folderContents[folderId];
-      conversations.forEach((conversation) => {
+      visibleConversationRows(conversations).forEach((conversation) => {
         if (!this.isSameConversation(conversationId, conversation)) return;
 
         // De-duplicate near-simultaneous route/listener updates.
@@ -7583,23 +7470,20 @@ export class FolderManager {
     }
     // --- Defensive title extraction ---
     // ChatGPT can update titles asynchronously; try selectors first, then document.title.
-    const titleSelectors = ['[data-testid="conversation-title"]', 'main h1', 'header h1'];
-
-    // Placeholder strings ChatGPT may show before the chat is auto-titled.
-    const DISALLOWED_TITLES = new Set(['', 'ChatGPT', 'New chat', '\u65b0\u5bf9\u8bdd']);
+    const titleSelectors = ['[data-testid="conversation-title"]', 'header h1'];
 
     let title: string | null = null;
-    for (const sel of titleSelectors) {
-      try {
-        const el = document.querySelector(sel);
-        const text = el?.textContent?.trim();
-        if (text && !DISALLOWED_TITLES.has(text)) {
+    const root = currentFolderPage();
+    for (const selector of titleSelectors) {
+      for (const el of root.querySelectorAll<HTMLElement>(selector)) {
+        const text = el.textContent?.trim();
+        if (text && !PLACEHOLDER_CONVERSATION_TITLES.has(text) && visibleOnFolderPage(el) &&
+            !el.closest('[data-turn-key], [data-message-author-role], [data-chatgpt-search-unit-key]')) {
           title = text;
           break;
         }
-      } catch {
-        // Continue to next selector
       }
+      if (title) break;
     }
 
     // Fallback 1: document.title
@@ -7608,7 +7492,7 @@ export class FolderManager {
         const docTitle = document.title?.trim();
         if (docTitle) {
           const cleaned = docTitle.replace(/\s+-\s*(?:ChatGPT|OpenAI)\s*$/i, '').trim();
-          if (cleaned && !DISALLOWED_TITLES.has(cleaned)) {
+          if (cleaned && !PLACEHOLDER_CONVERSATION_TITLES.has(cleaned)) {
             title = cleaned;
           }
         }
@@ -7642,7 +7526,9 @@ export class FolderManager {
     const originProbe = sanitizeFolderConversationUrl(`/c/${normalizedId}`);
     if (!originProbe) return null;
     const trustedOrigin = new URL(originProbe.url).origin;
-    const links = Array.from(historyRoot.querySelectorAll<HTMLAnchorElement>('a[href*="/c/"]'));
+    const links = historyRoot instanceof HTMLAnchorElement
+      ? [historyRoot]
+      : Array.from(historyRoot.querySelectorAll<HTMLAnchorElement>('a[href*="/c/"]'));
 
     for (const link of links) {
       if (link.closest('.gv-folder-container, .gv-floating-folder-panel')) continue;
@@ -7689,6 +7575,8 @@ export class FolderManager {
       return;
     }
 
+    const request = ++this.navigationRequest;
+    const startingPath = window.location.pathname;
     // Prefer ChatGPT's native link so its SPA router can manage the transition.
     try {
       const hexId = safeTarget.conversationId;
@@ -7716,6 +7604,7 @@ export class FolderManager {
       this.debug('Triggered native sidebar link click');
 
       window.setTimeout(() => {
+        if (this.isDestroyed || request !== this.navigationRequest) return;
         if (this.getCurrentConversationId() === hexId) {
           this.highlightActiveConversationInFolders();
 
@@ -7729,6 +7618,7 @@ export class FolderManager {
           return;
         }
 
+        if (window.location.pathname !== startingPath) return;
         this.debug('Native sidebar click did not navigate, falling back to location.assign');
         hardNavigate();
       }, FOLDER_NAVIGATION_CONFIRM_DELAY_MS);
@@ -8552,9 +8442,10 @@ export class FolderManager {
     conversations: ConversationReference[],
     includeForFolderOnlySearch = false,
   ): ConversationReference[] {
-    if (!this.isFolderSearchActive()) return conversations;
-    if (this.isFolderOnlySearchActive()) return includeForFolderOnlySearch ? conversations : [];
-    return conversations.filter((conversation) => this.matchesFolderSearchText(conversation.title));
+    const rows = visibleConversationRows(conversations);
+    if (!this.isFolderSearchActive()) return rows;
+    if (this.isFolderOnlySearchActive()) return includeForFolderOnlySearch ? rows : [];
+    return rows.filter((conversation) => this.matchesFolderSearchText(conversation.title));
   }
 
   private matchesFolderSearchTree(folderId: string): boolean {

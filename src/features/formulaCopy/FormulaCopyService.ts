@@ -195,25 +195,22 @@ export class FormulaCopyService {
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
 
-    let hasMath = false;
+    const ranges = Array.from({ length: selection.rangeCount }, (_, index) => {
+      const fragment = selection.getRangeAt(index).cloneContents();
+      return { fragment, hasMath: containsMath(fragment) };
+    });
+    if (!ranges.some(range => range.hasMath)) return;
+
     let plain = '';
     let html = '';
-    // Serialise every range so multi-range selections (Firefox Ctrl-select)
-    // keep their non-math parts; only ranges that contain a formula get the
-    // LaTeX substitution. If no range has math we bail and let the browser do
-    // its native copy untouched.
-    for (let i = 0; i < selection.rangeCount; i++) {
-      const fragment = selection.getRangeAt(i).cloneContents();
-      if (containsMath(fragment)) {
-        hasMath = true;
+    for (const { fragment, hasMath } of ranges) {
+      if (hasMath) {
         replaceMathWithLatex(fragment, (latex, display) => this.wrapForSelection(latex, display));
       }
       const rendered = this.renderFragment(fragment);
       plain += rendered.text;
       html += rendered.html;
     }
-
-    if (!hasMath) return;
 
     event.preventDefault();
     // ChatGPT registers its own `copy` listeners and re-writes clipboardData

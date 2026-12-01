@@ -5,6 +5,13 @@ import { defineConfig, mergeConfig } from 'vite';
 import baseConfig, { baseBuildOptions, baseManifest } from './vite.config.base';
 
 const outDir = resolve(__dirname, 'dist_firefox');
+const { oauth2: _unusedFirefoxOAuth2, ...firefoxBaseManifest } = baseManifest as ManifestV3Export & {
+  oauth2?: unknown;
+  optional_permissions?: string[];
+};
+const firefoxOptionalPermissions = (firefoxBaseManifest.optional_permissions ?? []).filter(
+  (permission) => permission !== 'identity',
+);
 
 export default mergeConfig(
   baseConfig,
@@ -12,7 +19,10 @@ export default mergeConfig(
     plugins: [
       crx({
         manifest: {
-          ...baseManifest,
+          ...firefoxBaseManifest,
+          ...(firefoxOptionalPermissions.length
+            ? { optional_permissions: firefoxOptionalPermissions }
+            : { optional_permissions: undefined }),
           browser_specific_settings: {
             gecko: {
               id: 'gpt-voyager@local',
