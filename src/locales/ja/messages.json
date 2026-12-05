@@ -2102,6 +2102,63 @@
   "tempChatRegretErrCollectionStopped": {
     "message": "会話の収集が途中で停止しました（{count} 件のメッセージを取得）。"
   },
+  "hlCopySetting": {
+    "message": "新しい分岐にハイライトを引き継ぐ"
+  },
+  "hlCopyHint": {
+    "message": "新しいチャットで続けると分岐点までのハイライトとメモをコピーします。"
+  },
+  "hlDeleted": {
+    "message": "削除済みの会話"
+  },
+  "hlCurrent": {
+    "message": "現在の会話"
+  },
+  "hlManage": {
+    "message": "管理"
+  },
+  "hlCopy": {
+    "message": "現在の会話にコピー"
+  },
+  "hlCopyConfirm": {
+    "message": "{total} 件中、読み込み済みの本文と一致する {n} 件をコピーしますか？既存の項目は保持されます。"
+  },
+  "hlNoMatch": {
+    "message": "追加できる項目がありません。該当箇所までスクロールしてください。"
+  },
+  "hlRemoveGroup": {
+    "message": "グループのハイライトを削除"
+  },
+  "hlConfirmRemove": {
+    "message": "{n} 件のハイライトとメモを完全に削除しますか？"
+  },
+  "hlRemoved": {
+    "message": "削除しました"
+  },
+  "hlUndo": {
+    "message": "元に戻す"
+  },
+  "hlError": {
+    "message": "保存できません。一覧を開き直してください。"
+  },
+  "hlLibrary": {
+    "message": "ハイライト管理"
+  },
+  "hlBack": {
+    "message": "一覧に戻る"
+  },
+  "hlChats": {
+    "message": "会話"
+  },
+  "hlAll": {
+    "message": "すべて選択"
+  },
+  "hlSelect": {
+    "message": "メモを選択"
+  },
+  "hlConfirmBatch": {
+    "message": "選択した {n} 件のハイライトとメモを完全に削除しますか？"
+  },
   "textHighlights": {
     "message": "テキストのハイライト"
   },

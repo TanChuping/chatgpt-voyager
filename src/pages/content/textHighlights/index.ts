@@ -14,6 +14,18 @@ import {
 import editorCss from './editor.css?inline';
 import { PENDING_HIGHLIGHT, getHighlightConversationTitle, navigateToHighlight } from './history';
 
+import {startInheritance} from './inheritance';
+import {CHANGED} from './management';
+
+export function matchingMounted(records:TextHighlight[]){
+ const root=findActiveConversationRoot();
+ const messages=new Map<string,Element>();
+ for(const el of root?.querySelectorAll<HTMLElement>(MESSAGE)??[]){
+   const id=getMessageId(el);if(id)messages.set(id,getTextRoot(el));
+ }
+ return records.filter(r=>messages.get(r.messageId)?.textContent?.slice(r.start,r.end)===r.quote);
+}
+
 const MESSAGE = '[data-chatgpt-search-unit-key], [data-message-id][data-message-author-role]';
 const USER_CONTENT = '[data-user-message-bubble]';
 const ASSISTANT_CONTENT = '[data-markdown-text-style]';
@@ -548,6 +560,8 @@ export function startTextHighlights(): () => void {
   document.addEventListener('mouseup', onMouseUp);
   document.addEventListener('keyup', onKey);
   document.addEventListener('click', onClick);
+  const stopInheritance=startInheritance();
+  window.addEventListener(CHANGED,reload);
   window.addEventListener('storage', onStorage);
   window.addEventListener('popstate', reload);
   window.addEventListener('scroll', onScroll, true);
@@ -644,6 +658,7 @@ export function startTextHighlights(): () => void {
     document.removeEventListener('mouseup', onMouseUp);
     document.removeEventListener('keyup', onKey);
     document.removeEventListener('click', onClick);
+    stopInheritance();window.removeEventListener(CHANGED,reload);
     window.removeEventListener('storage', onStorage);
     window.removeEventListener('popstate', reload);
     window.removeEventListener('scroll', onScroll, true);

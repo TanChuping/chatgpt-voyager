@@ -203,6 +203,22 @@ describe('manual local transfer', () => {
     expect(extension.set).not.toHaveBeenCalled();
   });
 
+  it('round-trips legacy and inherited highlights separately without exporting the local deletion hint', async () => {
+    const {copy} = await import('@/pages/content/textHighlights/management');
+    const branch = '11111111-1111-1111-1111-111111111111';
+    const old = mark('original note');
+    localStorage.setItem(highlightKey, JSON.stringify([old]));
+    copy('chat',branch,[old],'Branch');
+    localStorage.setItem('gv:highlight-deleted:chat','1');
+    const backup = await exportLocalBackup();
+    expect(backup.sections.highlights?.chat).toEqual([old]);
+    expect(backup.sections.highlights?.[branch][0].note).toBe(old.note);
+    expect(JSON.stringify(backup)).not.toContain('gv:highlight-deleted');
+    localStorage.clear();
+    await applyLocalImport(await previewLocalImport(backup),'merge');
+    expect((await exportLocalBackup()).sections.highlights).toEqual(backup.sections.highlights);
+  });
+
   it('reports and preserves conflicting notes and folder memberships without duplicating repeats', async () => {
     const parent = titleFolder('f', 'Parent');
     const original = { folders: [parent], folderContents: { f: [reference('local')] } };

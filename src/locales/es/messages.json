@@ -2102,6 +2102,63 @@
   "tempChatRegretErrCollectionStopped": {
     "message": "La recopilación de la conversación se detuvo antes de completarse ({count} mensajes encontrados)."
   },
+  "hlCopySetting": {
+    "message": "Heredar resaltados en ramas nuevas"
+  },
+  "hlCopyHint": {
+    "message": "Copia resaltados y notas hasta la bifurcación al continuar en un chat nuevo."
+  },
+  "hlDeleted": {
+    "message": "Chat eliminado"
+  },
+  "hlCurrent": {
+    "message": "Chat actual"
+  },
+  "hlManage": {
+    "message": "Gestionar"
+  },
+  "hlCopy": {
+    "message": "Copiar al chat actual"
+  },
+  "hlCopyConfirm": {
+    "message": "¿Copiar {n} de {total} que coinciden con el texto cargado? Se conservan los existentes."
+  },
+  "hlNoMatch": {
+    "message": "Sin coincidencias nuevas. Desplázate al pasaje."
+  },
+  "hlRemoveGroup": {
+    "message": "Eliminar resaltados del grupo"
+  },
+  "hlConfirmRemove": {
+    "message": "¿Eliminar definitivamente estos {n} resaltados y sus notas?"
+  },
+  "hlRemoved": {
+    "message": "Resaltado eliminado"
+  },
+  "hlUndo": {
+    "message": "Deshacer"
+  },
+  "hlError": {
+    "message": "Error al guardar. Abre la lista de nuevo."
+  },
+  "hlLibrary": {
+    "message": "Gestionar resaltados"
+  },
+  "hlBack": {
+    "message": "Volver a resaltados"
+  },
+  "hlChats": {
+    "message": "Chats"
+  },
+  "hlAll": {
+    "message": "Seleccionar todo"
+  },
+  "hlSelect": {
+    "message": "Seleccionar nota"
+  },
+  "hlConfirmBatch": {
+    "message": "¿Eliminar definitivamente los {n} resaltados seleccionados y sus notas?"
+  },
   "textHighlights": {
     "message": "Resaltados de texto"
   },

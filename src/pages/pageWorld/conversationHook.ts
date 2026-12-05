@@ -123,6 +123,8 @@ function dispatchCaptured(target: CaptureTarget, data: unknown, source: 'fetch' 
     input: RequestInfo | URL,
     init?: RequestInit,
   ): Promise<Response> {
+    let action: ReturnType<typeof observeHighlightAction>;
+    try { action = observeHighlightAction(input,init); } catch { /* optional */ }
     const quotaTicket = quotaMirror.beforeFetch(input, init);
     let target: CaptureTarget | null = null;
     let isCurrent: (() => boolean) | null = null;
@@ -156,6 +158,7 @@ function dispatchCaptured(target: CaptureTarget, data: unknown, source: 'fetch' 
     } catch {
       /* ignore */
     }
+    void action?.(response).catch(()=>{});
     return response;
   };
 })();
@@ -232,3 +235,5 @@ installThreadMirror();
 // backslash off \[ \] / \( \), breaking the LaTeX). Fully guarded — see
 // clipboardLatexFix.ts.
 installClipboardLatexFix();
+
+import {observeHighlightAction} from './highlightSignals';

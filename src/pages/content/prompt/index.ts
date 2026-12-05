@@ -1110,10 +1110,18 @@ async function mountPromptManager(): Promise<PromptManagerHandle> {
       let left = Math.round(anchor.left + anchor.width / 2 - popW / 2);
       if (left + popW + pad > window.innerWidth) left = window.innerWidth - popW - pad;
       if (left < pad) left = pad;
+      if (secondaryPane==='highlights' && highlightsHistory.classList.contains('gv-hl-manager')) {
+        left=Math.max(pad,Math.round((window.innerWidth-popW)/2));
+        top=Math.round((window.innerHeight-popH)/2);
+      }
+      top=Math.max(pad,Math.min(top,window.innerHeight-popH-pad));
       favoritesPopover.style.top = `${top}px`;
       favoritesPopover.style.left = `${left}px`;
     };
+    const sizeObserver=typeof ResizeObserver==='undefined'?null:new ResizeObserver(()=>{if(favoritesOpen) positionFavoritesPopover()});
     const openFavoritesPopover = (pane: 'favorites' | 'highlights') => {
+      highlightsHistory.classList.remove('gv-hl-manager');
+      sizeObserver?.observe(favoritesPopover);
       secondaryPane = pane;
       favoritesOpen = true;
       favoritesPopover.classList.remove('gv-hidden');
@@ -1133,6 +1141,7 @@ async function mountPromptManager(): Promise<PromptManagerHandle> {
       requestAnimationFrame(positionFavoritesPopover);
     };
     const closeFavoritesPopover = () => {
+      sizeObserver?.disconnect();
       favoritesOpen = false;
       highlightLoad++;
       favoritesPopover.classList.add('gv-hidden');
@@ -2573,7 +2582,7 @@ async function mountPromptManager(): Promise<PromptManagerHandle> {
             document.removeEventListener('keydown', onFavoritesKeydown, true);
             closeFavoritesPopover();
             favoritesSidebar.destroy();
-            favoritesPopover.remove();
+            sizeObserver?.disconnect();favoritesPopover.remove();
           } catch {}
 
           trigger.remove();

@@ -2102,6 +2102,63 @@
   "tempChatRegretErrCollectionStopped": {
     "message": "对话收集提前停止（已找到 {count} 条消息）。"
   },
+  "hlCopySetting": {
+    "message": "新分支继承高亮"
+  },
+  "hlCopyHint": {
+    "message": "在新聊天中继续分支后，复制分叉点及以前的高亮和笔记。"
+  },
+  "hlDeleted": {
+    "message": "此对话已被删除"
+  },
+  "hlCurrent": {
+    "message": "当前对话"
+  },
+  "hlManage": {
+    "message": "管理"
+  },
+  "hlCopy": {
+    "message": "复制到当前对话"
+  },
+  "hlCopyConfirm": {
+    "message": "共 {total} 条，复制其中与已加载原文匹配的 {n} 条？已有高亮会保留。"
+  },
+  "hlNoMatch": {
+    "message": "已加载的原文中没有可补的高亮。可先滚动到对应段落。"
+  },
+  "hlRemoveGroup": {
+    "message": "删除本组高亮"
+  },
+  "hlConfirmRemove": {
+    "message": "删除本组 {n} 条高亮及其笔记？此操作无法撤销。"
+  },
+  "hlRemoved": {
+    "message": "高亮已删除"
+  },
+  "hlUndo": {
+    "message": "撤销"
+  },
+  "hlError": {
+    "message": "未能保存，请重新打开列表后再试。"
+  },
+  "hlLibrary": {
+    "message": "高亮管理"
+  },
+  "hlBack": {
+    "message": "返回高亮列表"
+  },
+  "hlChats": {
+    "message": "对话"
+  },
+  "hlAll": {
+    "message": "全选"
+  },
+  "hlSelect": {
+    "message": "选择笔记"
+  },
+  "hlConfirmBatch": {
+    "message": "删除选中的 {n} 条高亮及其笔记？此操作无法撤销。"
+  },
   "textHighlights": {
     "message": "文本高亮"
   },

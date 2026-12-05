@@ -9,7 +9,7 @@ type StorageChangeListener = (
 
 const css = () => document.getElementById(STYLE_ID)?.textContent ?? '';
 const COMPOSER_RULE =
-  /\[class\*="\[--thread-content-max-width:var\(--thread-content-responsive-max-width"\]:not\(\[class\*="transcriptContent-"\]\)\s*\{([^}]+)\}/;
+  /\[class\*="\[--thread-content-max-width:var\(--thread-content-responsive-max-width"\]:is\(\[data-thread-composer-backdrop\][^{]+\s*\{([^}]+)\}/;
 
 describe('composer width (输入框宽度)', () => {
   let listeners: StorageChangeListener[];
@@ -60,6 +60,16 @@ describe('composer width (输入框宽度)', () => {
     expect(css().match(COMPOSER_RULE)?.[1]).toContain(
       '--thread-content-responsive-max-width: calc((100cqi - 0px) * 0.76)',
     );
+  });
+
+  it('does not classify a renamed transcript as the composer',async()=>{
+    const {COMPOSER_WIDTH_HOST_SELECTOR,TRANSCRIPT_WIDTH_HOST_SELECTOR}=await import('../../chatgptDom');
+    const host='l_FOQD8M [--thread-content-max-width:var(--thread-content-responsive-max-width,inherit)]';
+    document.body.innerHTML=`<div class="${host}" data-thread-user-message-navigation-content></div><div class="${host}" data-thread-composer-backdrop></div>`;
+    const [transcript,composer]=Array.from(document.body.children);
+    expect(transcript.matches(COMPOSER_WIDTH_HOST_SELECTOR)).toBe(false);
+    expect(composer.matches(COMPOSER_WIDTH_HOST_SELECTOR)).toBe(true);
+    expect(transcript.matches(TRANSCRIPT_WIDTH_HOST_SELECTOR)).toBe(true);
   });
 
   it('gives the inline message editor the same width, centred on the column', async () => {

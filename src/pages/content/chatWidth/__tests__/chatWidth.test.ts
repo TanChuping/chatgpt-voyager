@@ -14,7 +14,7 @@ function getInjectedStyle(): HTMLStyleElement {
   return style as HTMLStyleElement;
 }
 
-const TRANSCRIPT_RULE = /\[class\*="transcriptContent-"\]\s*\{([^}]+)\}/;
+const TRANSCRIPT_RULE = /\[class\*="transcriptContent-"\]\)\s*\{([^}]+)\}/;
 const HOST_RULE =
   /^\s*\[class\*="\[--thread-content-max-width:var\(--thread-content-responsive-max-width"\]\s*\{([^}]+)\}/m;
 

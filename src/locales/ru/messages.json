@@ -2102,6 +2102,63 @@
   "tempChatRegretErrCollectionStopped": {
     "message": "Сбор диалога завершился преждевременно (найдено сообщений: {count})."
   },
+  "hlCopySetting": {
+    "message": "Переносить выделения в новые ветки"
+  },
+  "hlCopyHint": {
+    "message": "Копировать выделения и заметки до точки ветвления при продолжении в новом чате."
+  },
+  "hlDeleted": {
+    "message": "Чат удалён"
+  },
+  "hlCurrent": {
+    "message": "Текущий чат"
+  },
+  "hlManage": {
+    "message": "Управление"
+  },
+  "hlCopy": {
+    "message": "Копировать в текущий чат"
+  },
+  "hlCopyConfirm": {
+    "message": "Скопировать {n} из {total} по загруженному тексту? Существующие сохранятся."
+  },
+  "hlNoMatch": {
+    "message": "Новых совпадений нет. Прокрутите до нужного текста."
+  },
+  "hlRemoveGroup": {
+    "message": "Удалить выделения группы"
+  },
+  "hlConfirmRemove": {
+    "message": "Навсегда удалить выделения ({n}) и их заметки?"
+  },
+  "hlRemoved": {
+    "message": "Выделение удалено"
+  },
+  "hlUndo": {
+    "message": "Отменить"
+  },
+  "hlError": {
+    "message": "Ошибка сохранения. Откройте список заново."
+  },
+  "hlLibrary": {
+    "message": "Управление выделениями"
+  },
+  "hlBack": {
+    "message": "Назад к выделениям"
+  },
+  "hlChats": {
+    "message": "Чаты"
+  },
+  "hlAll": {
+    "message": "Выбрать все"
+  },
+  "hlSelect": {
+    "message": "Выбрать заметку"
+  },
+  "hlConfirmBatch": {
+    "message": "Удалить выбранные выделения ({n}) и заметки навсегда?"
+  },
   "textHighlights": {
     "message": "Выделение текста"
   },

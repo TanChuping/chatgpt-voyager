@@ -523,6 +523,7 @@ export default function Popup() {
   const [plainTextInput, setPlainTextInput] = useState(false);
   const [draftAutoSave, setDraftAutoSave] = useState(false);
   const [preventAutoScroll, setPreventAutoScroll] = useState(false);
+  const [branchCopy,setBranchCopy]=useState(true);
   const [textHighlights, setTextHighlights] = useState(false);
   const [quoteReply, setQuoteReply] = useState(true);
   const [responseCompleteNotification, setResponseCompleteNotification] = useState(true);
@@ -720,6 +721,7 @@ export default function Popup() {
         [StorageKeys.PLAIN_TEXT_INPUT_ENABLED]: false,
         [StorageKeys.DRAFT_AUTO_SAVE]: false,
         [StorageKeys.PREVENT_AUTO_SCROLL_ENABLED]: false,
+        [StorageKeys.HIGHLIGHT_BRANCH_COPY]: true,
         [StorageKeys.TEXT_HIGHLIGHTS_ENABLED]: false,
         [StorageKeys.QUOTE_REPLY_ENABLED]: true,
         [StorageKeys.RESPONSE_COMPLETE_NOTIFICATION_ENABLED]: true,
@@ -802,6 +804,7 @@ export default function Popup() {
         setPlainTextInput(result[StorageKeys.PLAIN_TEXT_INPUT_ENABLED] === true);
         setDraftAutoSave(result[StorageKeys.DRAFT_AUTO_SAVE] === true);
         setPreventAutoScroll(result[StorageKeys.PREVENT_AUTO_SCROLL_ENABLED] === true);
+        setBranchCopy(result[StorageKeys.HIGHLIGHT_BRANCH_COPY]!==false);
         setTextHighlights(result[StorageKeys.TEXT_HIGHLIGHTS_ENABLED] === true);
         setQuoteReply(result[StorageKeys.QUOTE_REPLY_ENABLED] !== false);
         setResponseCompleteNotification(
@@ -1606,6 +1609,13 @@ export default function Popup() {
                 updateToggle(setTextHighlights, StorageKeys.TEXT_HIGHLIGHTS_ENABLED, value, textHighlights)
               }
             />
+            {textHighlights && <ToggleRow
+              id="highlight-branch-copy"
+              title={t('hlCopySetting')}
+              description={t('hlCopyHint')}
+              checked={branchCopy}
+              onChange={(value)=>updateToggle(setBranchCopy,StorageKeys.HIGHLIGHT_BRANCH_COPY,value,branchCopy)}
+            />}
             <ToggleRow
               id="quote-reply"
               title={t('quoteReply')}

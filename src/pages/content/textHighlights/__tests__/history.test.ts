@@ -68,3 +68,36 @@ it('reads old records and only mounts another conversation’s rows when expande
   expect(group.textContent).toContain('saved note');
   expect(group.textContent).toContain('selected quote');
 });
+
+it('switches between quick and management views, scopes selections to one group, and confirms before deleting',()=>{
+  history.replaceState(null,'','/c/current');
+  const a=HIGHLIGHTS_PREFIX+'current', b=HIGHLIGHTS_PREFIX+'fork';
+  const rows=Array.from({length:33},(_,i)=>({...record,id:String(i)}));
+  localStorage.setItem(a,JSON.stringify(rows));localStorage.setItem(b,JSON.stringify([record]));
+  const storage=localStorage;
+  vi.stubGlobal('localStorage',{length:2,key:(i:number)=>[a,b][i],getItem:(k:string)=>storage.getItem(k),setItem:(k:string,v:string)=>storage.setItem(k,v)});
+  const root=document.createElement('div');
+  document.body.append(root);
+  const click=(selector:string)=>root.querySelector<HTMLElement>(selector)!.click();
+  const selected=()=>root.querySelectorAll('input:checked').length;
+  const remove=()=>click('.gv-hl-bulk button:last-child');
+  renderHighlightHistory(root,true,vi.fn(),vi.fn());
+  click('.gv-hl-arrow');
+  expect(root.querySelectorAll('nav button')).toHaveLength(2);
+  click('.gv-hl-bulk input');
+  expect(root.textContent).toContain('33 / 33');
+  expect(selected()).toBe(31);
+  click('nav [data-chat=fork]');expect(selected()).toBe(0);
+  click('nav [data-chat=current]');expect(selected()).toBe(0);
+  click('.gv-hl-entry input');remove();
+  expect(JSON.parse(storage.getItem(a)!)).toHaveLength(33);
+  click('.gv-hl-tools > div:last-child button:first-of-type');
+  expect(JSON.parse(storage.getItem(a)!)).toHaveLength(33);
+  remove();click('.gv-hl-tools > div:last-child button:last-child');
+  expect(JSON.parse(storage.getItem(a)!)).toEqual(rows.slice(1));
+  expect(JSON.parse(storage.getItem(b)!)).toEqual([record]);
+  expect(root.classList.contains('gv-hl-manager')).toBe(true);
+  click('.gv-hl-arrow');
+  expect(root.querySelector('nav')).toBeNull();
+  expect(root.querySelector('details[open]')?.getAttribute('data-chat')).toBe('current');
+});

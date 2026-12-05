@@ -2102,6 +2102,63 @@
   "tempChatRegretErrCollectionStopped": {
     "message": "La collecte de la conversation s’est arrêtée prématurément ({count} messages trouvés)."
   },
+  "hlCopySetting": {
+    "message": "Hériter des surlignages"
+  },
+  "hlCopyHint": {
+    "message": "Copier les surlignages et notes jusqu’au point de branchement en poursuivant dans un nouveau chat."
+  },
+  "hlDeleted": {
+    "message": "Chat supprimé"
+  },
+  "hlCurrent": {
+    "message": "Chat actuel"
+  },
+  "hlManage": {
+    "message": "Gérer"
+  },
+  "hlCopy": {
+    "message": "Copier vers le chat actuel"
+  },
+  "hlCopyConfirm": {
+    "message": "Copier {n} sur {total} correspondant au texte chargé ? Les surlignages existants seront conservés."
+  },
+  "hlNoMatch": {
+    "message": "Aucun nouvel élément. Faites défiler jusqu’au passage."
+  },
+  "hlRemoveGroup": {
+    "message": "Supprimer les surlignages du groupe"
+  },
+  "hlConfirmRemove": {
+    "message": "Supprimer définitivement ces {n} surlignages et leurs notes ?"
+  },
+  "hlRemoved": {
+    "message": "Surlignage supprimé"
+  },
+  "hlUndo": {
+    "message": "Annuler"
+  },
+  "hlError": {
+    "message": "Échec. Rouvrez la liste."
+  },
+  "hlLibrary": {
+    "message": "Gérer les surlignages"
+  },
+  "hlBack": {
+    "message": "Retour aux surlignages"
+  },
+  "hlChats": {
+    "message": "Chats"
+  },
+  "hlAll": {
+    "message": "Tout sélectionner"
+  },
+  "hlSelect": {
+    "message": "Sélectionner la note"
+  },
+  "hlConfirmBatch": {
+    "message": "Supprimer définitivement les {n} surlignages sélectionnés et leurs notes ?"
+  },
   "textHighlights": {
     "message": "Surlignages"
   },

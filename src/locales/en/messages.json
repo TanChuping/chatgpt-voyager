@@ -2102,6 +2102,63 @@
   "tempChatRegretErrCollectionStopped": {
     "message": "Conversation collection stopped early ({count} messages found)."
   },
+  "hlCopySetting": {
+    "message": "Inherit highlights in new branches"
+  },
+  "hlCopyHint": {
+    "message": "Copy highlights and notes through the branch point when continuing in a new chat."
+  },
+  "hlDeleted": {
+    "message": "Chat deleted"
+  },
+  "hlCurrent": {
+    "message": "Current chat"
+  },
+  "hlManage": {
+    "message": "Manage"
+  },
+  "hlCopy": {
+    "message": "Copy to current chat"
+  },
+  "hlCopyConfirm": {
+    "message": "Copy {n} of {total} matching the loaded text? Existing highlights stay intact."
+  },
+  "hlNoMatch": {
+    "message": "No new matches in loaded text. Try scrolling to the passage."
+  },
+  "hlRemoveGroup": {
+    "message": "Delete group highlights"
+  },
+  "hlConfirmRemove": {
+    "message": "Permanently delete these {n} highlights and their notes?"
+  },
+  "hlRemoved": {
+    "message": "Highlight deleted"
+  },
+  "hlUndo": {
+    "message": "Undo"
+  },
+  "hlError": {
+    "message": "Could not save. Reopen the list and try again."
+  },
+  "hlLibrary": {
+    "message": "Manage highlights"
+  },
+  "hlBack": {
+    "message": "Back to highlights"
+  },
+  "hlChats": {
+    "message": "Chats"
+  },
+  "hlAll": {
+    "message": "Select all"
+  },
+  "hlSelect": {
+    "message": "Select note"
+  },
+  "hlConfirmBatch": {
+    "message": "Permanently delete {n} selected highlights and their notes?"
+  },
   "textHighlights": {
     "message": "Text highlights"
   },

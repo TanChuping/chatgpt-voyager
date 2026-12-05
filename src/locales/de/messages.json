@@ -2102,6 +2102,63 @@
   "tempChatRegretErrCollectionStopped": {
     "message": "Die Erfassung der Unterhaltung wurde vorzeitig beendet ({count} Nachrichten gefunden)."
   },
+  "hlCopySetting": {
+    "message": "Markierungen in neuen Zweigen übernehmen"
+  },
+  "hlCopyHint": {
+    "message": "Beim Fortsetzen im neuen Chat Markierungen und Notizen bis zum Abzweig kopieren."
+  },
+  "hlDeleted": {
+    "message": "Chat gelöscht"
+  },
+  "hlCurrent": {
+    "message": "Aktueller Chat"
+  },
+  "hlManage": {
+    "message": "Verwalten"
+  },
+  "hlCopy": {
+    "message": "In aktuellen Chat kopieren"
+  },
+  "hlCopyConfirm": {
+    "message": "{n} von {total} passend zum geladenen Text kopieren? Vorhandene bleiben erhalten."
+  },
+  "hlNoMatch": {
+    "message": "Keine neuen Treffer. Zum Textabschnitt scrollen."
+  },
+  "hlRemoveGroup": {
+    "message": "Markierungen der Gruppe löschen"
+  },
+  "hlConfirmRemove": {
+    "message": "{n} Markierungen samt Notizen endgültig löschen?"
+  },
+  "hlRemoved": {
+    "message": "Markierung gelöscht"
+  },
+  "hlUndo": {
+    "message": "Rückgängig"
+  },
+  "hlError": {
+    "message": "Speichern fehlgeschlagen. Liste erneut öffnen."
+  },
+  "hlLibrary": {
+    "message": "Markierungen verwalten"
+  },
+  "hlBack": {
+    "message": "Zurück zu Markierungen"
+  },
+  "hlChats": {
+    "message": "Chats"
+  },
+  "hlAll": {
+    "message": "Alle auswählen"
+  },
+  "hlSelect": {
+    "message": "Notiz auswählen"
+  },
+  "hlConfirmBatch": {
+    "message": "{n} ausgewählte Markierungen samt Notizen endgültig löschen?"
+  },
   "textHighlights": {
     "message": "Textmarkierungen"
   },

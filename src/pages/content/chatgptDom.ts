@@ -386,8 +386,8 @@ export const APP_SHELL_SIDEBAR_TOGGLE_SELECTOR =
  */
 export const THREAD_WIDTH_HOST_SELECTOR =
   '[class*="[--thread-content-max-width:var(--thread-content-responsive-max-width"]';
-export const TRANSCRIPT_WIDTH_HOST_SELECTOR = `${THREAD_WIDTH_HOST_SELECTOR}[class*="transcriptContent-"]`;
-export const COMPOSER_WIDTH_HOST_SELECTOR = `${THREAD_WIDTH_HOST_SELECTOR}:not([class*="transcriptContent-"])`;
+export const TRANSCRIPT_WIDTH_HOST_SELECTOR = `${THREAD_WIDTH_HOST_SELECTOR}:is([data-thread-user-message-navigation-content], [class*="transcriptContent-"])`;
+export const COMPOSER_WIDTH_HOST_SELECTOR = `${THREAD_WIDTH_HOST_SELECTOR}:is([data-thread-composer-backdrop], :has(form[data-type="unified-composer"]))`;
 
 /**
  * Width of the thread scroller's gutters (`scrollbar-gutter: stable
