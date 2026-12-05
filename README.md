@@ -31,11 +31,13 @@ Earlier releases introduced folders, timeline navigation, pins, favorites, selec
 
 ## See it in action
 
-| Organize folders | Jump between turns |
+| Organize chats in folders | Jump to a turn on the timeline |
 | :---: | :---: |
-| ![Organize folders](docs/media/%E6%96%87%E4%BB%B6%E5%A4%B9%E5%8A%9F%E8%83%BD.gif) | ![Jump between turns](docs/media/%E6%A0%87%E7%AD%BE%E8%B7%B3%E8%BD%AC.gif) |
-| **Drag a text pin** | **Open favorites** |
-| ![Drag a text pin](docs/media/%E5%9B%BE%E9%92%89%E6%8B%96%E6%8B%BD.gif) | ![Open favorites](docs/media/%E6%94%B6%E8%97%8F%E5%A4%B9%E6%A0%8F.gif) |
+| ![Organize chats in folders](docs/media/demo-folders.gif) | ![Jump to a turn on the timeline](docs/media/demo-timeline.gif) |
+| **Highlight a passage and add a note** | **Find a saved message** |
+| ![Highlight a passage and add a note](docs/media/demo-highlights.gif) | ![Find a saved message](docs/media/demo-favorites.gif) |
+| **Export selected messages** | **Copy a formula as LaTeX** |
+| ![Export selected messages](docs/media/demo-export.gif) | ![Copy a formula as LaTeX](docs/media/demo-formula.gif) |
 
 ## Everyday tools
 

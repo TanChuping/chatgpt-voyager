@@ -31,11 +31,13 @@ Voyager 帮你整理 ChatGPT 对话，在长回答里找回读到的位置，把
 
 ## 功能演示
 
-| 整理文件夹 | 时间线跳转 |
+| 用文件夹整理对话 | 沿时间线跳转 |
 | :---: | :---: |
-| ![整理文件夹](docs/media/%E6%96%87%E4%BB%B6%E5%A4%B9%E5%8A%9F%E8%83%BD.gif) | ![时间线跳转](docs/media/%E6%A0%87%E7%AD%BE%E8%B7%B3%E8%BD%AC.gif) |
-| **拖动图钉** | **查看收藏** |
-| ![拖动图钉](docs/media/%E5%9B%BE%E9%92%89%E6%8B%96%E6%8B%BD.gif) | ![查看收藏](docs/media/%E6%94%B6%E8%97%8F%E5%A4%B9%E6%A0%8F.gif) |
+| ![用文件夹整理对话](docs/media/demo-folders.gif) | ![沿时间线跳转](docs/media/demo-timeline.gif) |
+| **高亮原句并写笔记** | **找回收藏的消息** |
+| ![高亮原句并写笔记](docs/media/demo-highlights.gif) | ![找回收藏的消息](docs/media/demo-favorites.gif) |
+| **选取消息导出** | **复制公式源码** |
+| ![选取消息导出](docs/media/demo-export.gif) | ![复制公式源码](docs/media/demo-formula.gif) |
 
 ## 常用功能
 

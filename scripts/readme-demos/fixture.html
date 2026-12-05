@@ -1,0 +1,80 @@
+<!doctype html><html lang="zh-CN" class="light"><head><meta charset="utf-8"><title>周末城市散步</title>
+<style>
+:root{color-scheme:light;--main-surface-primary:#fff;--main-surface-secondary:#f5f5f5;--sidebar-surface-primary:#fafafa;--text-primary:#202021;--text-secondary:#666;--border-light:#dedede;--theme-user-msg-bg:#f2f2f2}
+*{box-sizing:border-box}body{margin:0;color:#212121;background:#fff;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+button,input,textarea{font:inherit;color:inherit}button{border:0;cursor:pointer;background:none}a{color:inherit;text-decoration:none}svg{vertical-align:middle}
+#demo-side{position:absolute;inset:0 auto 0 0;background:#f9f9f9;border-right:1px solid #eee;width:184px;padding:14px 10px;font-size:13px}
+#demo-side .brand{font-size:17px;font-weight:650;letter-spacing:-.5px;margin:0 8px 16px}#demo-side .navcmd,#demo-side .recent{padding:6px 10px;display:block;border-radius:8px}
+.demo-cap{font-weight:600;color:#777;font-size:12px;padding:19px 10px 6px}
+#demo-side .recent:first-of-type{background:#ececec}
+#demo-page{position:absolute;inset:0 0 0 184px}
+#page-header{height:48px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;font-weight:550;background:white;border-bottom:1px solid #f3f3f3}
+#conversation-header-actions,#demo-actions{display:flex;align-items:center;gap:4px}
+.demo-action{border-radius:50%;display:inline-grid;place-items:center;width:30px;height:30px}
+main{position:absolute;inset:48px 0 0}
+.thread-scroll-container{position:absolute;inset:0 0 70px;overflow:auto;scrollbar-width:none}
+#demo-turns{width:min(520px,80%);margin:auto}
+.demo-turn{padding:25px 0 20px}
+[data-user-message-bubble]{background:#f1f1f1;padding:9px 16px;border-radius:20px;max-width:90%;width:fit-content;margin-left:auto}
+.demo-answer{line-height:1.8;padding:24px 0 0}.demo-answer p{margin:6px 0}.demo-answer strong{font-size:17px}
+.demo-icons{display:flex;gap:12px;color:#777;margin-top:14px}
+#thread-bottom{position:absolute;bottom:10px;width:100%}
+#demo-form{width:min(520px,80%);border:1px solid #ddd;border-radius:24px;box-shadow:0 2px 8px #0000000b;margin:auto;display:flex;align-items:center;gap:13px;padding:6px 12px}
+#prompt-textarea{flex:1;outline:none;min-width:0}#prompt-textarea:empty:before{content:"询问 ChatGPT";color:#888}
+.demo-voice{background:#222;color:#fff;width:28px;height:28px;border-radius:50%;display:grid;place-items:center}.demo-model{color:#777;font-size:12px}
+body{font-size:16px;line-height:24px}
+#demo-side{left:52px;width:240px;padding:12px 8px;font-size:14px}
+#demo-rail{position:absolute;inset:0 auto 0 0;width:52px;background:#f5f5f5;display:flex;align-items:center;flex-direction:column;gap:22px;padding-top:18px;color:#525252}
+#demo-page{left:292px}
+#demo-side .brand{display:flex;align-items:center;justify-content:space-between;font-size:18px;line-height:28px;margin:0 8px 12px}
+#demo-side .navcmd{display:flex;align-items:center;gap:10px;padding:6px 8px}
+#demo-side .recent{padding:7px 8px;line-height:22px}
+#page-header{height:52px;padding:0 20px;border:0;font-size:14px}
+#demo-actions{gap:8px}
+.demo-action{display:inline-flex;justify-content:center;align-items:center;padding:0;width:36px;height:36px;font-size:14px;border-radius:8px}
+.demo-action:hover{background:#f3f3f3}
+main{top:52px}.thread-scroll-container{bottom:84px}
+#demo-turns,#demo-form{width:min(768px,calc(100% - 48px))}
+.demo-turn{padding:31px 0 26px}
+[data-user-message-bubble]{padding:10px 16px;border-radius:22px}
+.demo-answer{padding-top:32px;line-height:28px}
+.demo-answer p{margin:8px 0}.demo-answer strong{font-size:18px}
+.demo-icons{gap:14px;align-items:center;margin-top:20px}
+.demo-icons svg{width:16px;height:16px}
+#thread-bottom{bottom:24px}#demo-form{min-height:52px;padding:7px 9px 7px 16px;gap:16px;border-radius:28px}
+.demo-model{font-size:14px}.demo-voice{width:36px;height:36px}
+#prompt-textarea{line-height:24px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+</style></head><body>
+<aside id="demo-side"><nav aria-label="聊天历史"><div class="brand">ChatGPT</div><div class="navcmd">＋　新聊天</div><div class="navcmd">⌕　搜索聊天</div><div class="demo-cap">最近</div><div id="history"></div></nav></aside>
+<div id="demo-page" data-app-shell-active-page="true"><header id="page-header"><span id="demo-title">周末城市散步</span><div id="conversation-header-actions"><div id="demo-actions"><button class="demo-action" data-testid="conversation-options-button" aria-label="更多选项">•••</button><button class="demo-action" data-testid="share-chat-button" aria-label="分享"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 15V3m-4 4 4-4 4 4M5 12v7h14v-7"/></svg></button></div></div></header>
+<main id="thread"><div class="thread-scroll-container"><div id="demo-turns" data-thread-user-message-navigation-content></div></div>
+<div id="thread-bottom" data-thread-composer-backdrop><form id="demo-form" data-type="unified-composer"><span>＋</span><div contenteditable="true" id="prompt-textarea"></div><span class="demo-model">即时 ﹀</span><span class="demo-voice">↑</span></form></div></main></div>
+<script>
+const lines=[
+['周末想去散步，怎么安排？','从老街走到河边','上午逛老街，午后沿河慢走。把最后一站留给日落。'],
+['第一站去哪里？','先逛街角的书店','从地铁口步行十分钟，沿路看看老建筑。'],
+['中午在哪儿休息？','在树荫下吃午餐','穿过小广场，找一张靠近喷泉的长椅。'],
+['沿河走哪一段？','沿东岸走到石桥','这一段有连续的步道，桥头还能看到旧码头。'],
+['哪里适合看日落？','日落前到桥上','提前半小时到石桥，向西能看到整片河面。'],
+['怎么回到起点？','坐轮渡回老街','从桥头下到码头，渡船靠岸后就能走回地铁口。']
+];
+const uid=(n)=>'12345678-0000-4000-8000-'+String(n).padStart(12,'0');
+document.getElementById('history').innerHTML=['周末城市散步','书店地图','河岸摄影','旅行清单'].map((t,i)=>'<a class="recent" data-sidebar-item data-testid="history-item-'+i+'" href="/c/'+uid(i+1)+'"><span class="truncate">'+t+'</span></a>').join('');
+const icons='<div class="demo-icons" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor"><rect x="6" y="6" width="10" height="10" rx="2"/><path d="M12 3H3v10"/></svg><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"><path d="m2 8 4 0 4-6q2 0 1 5h5l-2 8H2zM6 8v7"/></svg>···</div>';
+document.getElementById('demo-turns').innerHTML=lines.map(([q,h,a],i)=>{
+ const u=uid(100+i*2),v=uid(101+i*2);
+ return '<div class="demo-turn" data-turn-key="'+u+'"><div data-message-author-role="user" data-message-id="'+u+'" data-chatgpt-search-unit-key="'+u+':0:user"><div data-user-message-bubble>'+q+'</div></div><div class="demo-answer" data-message-author-role="assistant" data-message-id="'+v+'" data-chatgpt-search-unit-key="'+u+':1:assistant"><div class="markdown" data-markdown-text-style data-chatgpt-selection-message-id="'+v+'"><strong>'+h+'</strong><p>'+a+'</p></div></div>'+icons+'</div>'
+}).join('');
+const glyphs=__DEMO_ICONS__;
+const glyph=k=>glyphs[k];
+document.querySelectorAll('.demo-icons').forEach(el=>el.innerHTML=['Copy','ThumbsUp','ThumbsDown','Volume2','Share','Ellipsis'].map(glyph).join(''));
+const q=s=>document.querySelector(s);
+for(const [selector,key] of [['[data-testid=conversation-options-button]','Ellipsis'],['[data-testid=share-chat-button]','Share'],['#demo-form span:first-child','Plus'],['.demo-voice','AudioLines']]){
+ const e=q(selector);if(e)e.innerHTML=glyph(key);
+}
+if(q('.demo-model'))q('.demo-model').innerHTML='即时 '+glyph('ChevronDown')+'　'+glyph('Mic');
+if(q('#demo-side .brand'))q('#demo-side .brand').innerHTML='<span>ChatGPT</span><span>'+glyph('Search')+'　'+glyph('PanelLeft')+'</span>';
+document.querySelectorAll('#demo-side .navcmd').forEach((el,i)=>el.innerHTML=i?glyph('Compass')+'探索 GPT':glyph('SquarePen')+'新聊天');
+const rail=document.createElement('div');rail.id='demo-rail';rail.innerHTML=['SquarePen','Search','Compass'].map(glyph).join('');document.body.appendChild(rail);
+</script></body></html>
