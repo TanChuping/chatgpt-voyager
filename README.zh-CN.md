@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.md)
 
-> **征集 Chat 与 Cowork 合并灰测版的整页 DOM。** 我的账号还没收到新界面，暂时无法亲自复现插件在灰测版里的问题。如果你已经收到更新，发现某个功能失效，欢迎[新建 issue](https://github.com/TanChuping/chatgpt-voyager/issues/new)，写下失效的功能和复现步骤，附上检查过的脱敏 TXT 文件。等我的账号收到更新，我会亲自调试修复。
+> **征集 Chat 与 Cowork 合并灰测版的整页 DOM。** 我的账号还没收到新界面，暂时无法自己复现插件在灰测版里的问题。如果你已经收到更新，发现某个功能失效，欢迎[新建 issue](https://github.com/TanChuping/chatgpt-voyager/issues/new)，写下失效的功能和复现步骤，附上检查过的脱敏 TXT 文件。等我的账号收到更新，我会自己调试修复。
 
 <details>
 <summary>用 Agent 导出整页 DOM · 展开复制提示词</summary>
