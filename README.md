@@ -185,7 +185,7 @@ ChatGPT Voyager is free and will stay free. If it saved you some time and you fe
 <p align="center">
   <img src="https://raw.githubusercontent.com/TanChuping/chatgpt-voyager-support/refs/heads/main/support-assets/wechat-qr.png" alt="WeChat QR" width="220" />
   &nbsp;&nbsp;&nbsp;
-  <img src="https://raw.githubusercontent.com/TanChuping/chatgpt-voyager-support/refs/heads/main/support-assets/alipay-qr.jpg" alt="Alipay QR" width="220" />
+  <img src="https://raw.githubusercontent.com/TanChuping/chatgpt-voyager-support/refs/heads/main/support-assets/alipay-qr.jpg?v=20261205" alt="Alipay QR" width="220" />
 </p>
 
 Thanks. Seriously.
