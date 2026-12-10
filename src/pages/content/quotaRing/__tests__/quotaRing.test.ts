@@ -111,6 +111,61 @@ describe('quota ring UI', () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(nativeRequests()).toBe(2);
   });
+  it('rechecks an unchanged button on fresh quota data after a failed native read, once per snapshot', () => {
+    document.body.insertAdjacentHTML('beforeend', '<div id="app-shell-sidebar"><div data-sidebar-flat="true"><button aria-description="39% left"><svg><use href="#codex-icon-usage-fill-regular-12"></use></svg></button></div></div>');
+    const post = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    startQuotaRing();
+    const reads = () => post.mock.calls.filter(([data]) => data.__gvType === 'gv-quota-native').length;
+    expect(reads()).toBe(1);
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: location.origin, data: { ...message().data, snapshot: null, nativeReady: false },
+    }));
+    const replay = message().data;
+    const publish = () => window.dispatchEvent(new MessageEvent('message', { origin: location.origin, data: replay }));
+    publish();
+    publish();
+    expect(reads()).toBe(2);
+  });
+
+  it('uses the flat footer only after a successful read and follows collapse, expand and rollback', async () => {
+    const shell = document.createElement('div');
+    shell.id = 'app-shell-sidebar';
+    shell.dataset.appShellSidebarOpen = 'true';
+    shell.innerHTML = '<div data-sidebar-flat="true"><div class="usage"></div></div>';
+    document.body.prepend(shell);
+    startQuotaRing();
+
+    const usage = shell.querySelector('.usage')!;
+    usage.innerHTML = '<button aria-description="39% left"><svg><use href="#codex-icon-usage-fill-regular-12"></use></svg></button>';
+    const native = usage.firstElementChild!;
+    await vi.advanceTimersByTimeAsync(200);
+    const footerRing = () => usage.querySelector<HTMLButtonElement>('.gv-quota-ring');
+    expect(footerRing()?.hidden).toBe(true);
+    expect(native.classList.contains('gv-quota-native-replaced')).toBe(false);
+    const ready = () => window.dispatchEvent(new MessageEvent('message', {
+      origin: location.origin, data: { ...message().data, nativeReady: true },
+    }));
+    ready();
+    expect(footerRing()?.hidden).toBe(false);
+    expect(footerRing()?.nextElementSibling).toBe(native);
+    expect(native.classList.contains('gv-quota-native-replaced')).toBe(true);
+    expect(document.querySelector('nav .gv-quota-ring')).toBeNull();
+
+    shell.dataset.appShellSidebarOpen = 'false';
+    await vi.advanceTimersByTimeAsync(200);
+    expect(footerRing()).toBeNull();
+    expect(native.classList.contains('gv-quota-native-replaced')).toBe(false);
+    expect(document.querySelectorAll('nav .gv-quota-ring')).toHaveLength(1);
+    shell.dataset.appShellSidebarOpen = 'true';
+    await vi.advanceTimersByTimeAsync(200);
+    ready();
+    expect(footerRing()?.hidden).toBe(false);
+    shell.remove();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(document.querySelectorAll('nav .gv-quota-ring')).toHaveLength(1);
+    expect(document.querySelectorAll('form .gv-quota-ring')).toHaveLength(1);
+  });
+
   it('restores the native usage control when the Voyager rail anchor disappears and reuses it when the avatar returns', async () => {
     const native = document.createElement('button');
     native.setAttribute('aria-description', '39% left');
@@ -201,6 +256,7 @@ describe('quota ring UI', () => {
     expect(document.querySelector('.footer')!.previousElementSibling?.className).toBe(
       'gv-quota-sidebar-slot',
     );
+    expect(getComputedStyle(document.querySelector('.gv-quota-sidebar-slot')!).position).toBe('relative');
     ring.dispatchEvent(new MouseEvent('mouseenter'));
     await vi.advanceTimersByTimeAsync(110);
     const panel = document.getElementById('gv-quota-panel')!;

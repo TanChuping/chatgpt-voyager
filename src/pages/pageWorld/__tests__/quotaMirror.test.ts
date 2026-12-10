@@ -68,6 +68,26 @@ describe('passive quota mirror', () => {
     }
   });
 
+  it('reads the requested footer even when a collapsed rail copy is still mounted', () => {
+    const { button } = nativeUsage();
+    const rail = button.parentElement!;
+    rail.append(button.cloneNode(true));
+    rail.insertAdjacentHTML('afterend', '<div id="app-shell-sidebar"><div data-sidebar-flat="true"></div></div>');
+    document.querySelector('[data-sidebar-flat]')!.append(button);
+    const post = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    const mirror = createQuotaMirror();
+    try {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: location.origin, data: { __gvType: 'gv-quota-native', footer: true },
+      }));
+      expect(post.mock.calls.at(-1)?.[0]).toMatchObject({
+        nativeReady: true, snapshot: { windows: [{ remaining: 39 }] },
+      });
+    } finally {
+      mirror.destroy();
+    }
+  });
+
   it('keeps a newer API snapshot on native replay and rejects previous-account native data', async () => {
     nativeUsage();
     const post = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);

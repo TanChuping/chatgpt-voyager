@@ -14,15 +14,16 @@ import { type QuotaState, readQuotaState, ringRemaining } from './data';
 
 const PANEL_ID = 'gv-quota-panel';
 const STYLE_ID = 'gv-quota-style';
-const MOUNT_ANCHORS = `${QUOTA_COMPOSER_ANCHOR_SELECTOR}, ${QUOTA_RAIL_AVATAR_SELECTOR}`;
+const FLAT_SIDEBAR = '#app-shell-sidebar [data-sidebar-flat="true"]';
+const FOOTER_CANDIDATE = `${FLAT_SIDEBAR} button[aria-description]`;
+const MOUNT_ANCHORS = `${QUOTA_COMPOSER_ANCHOR_SELECTOR}, ${QUOTA_RAIL_AVATAR_SELECTOR}, ${FOOTER_CANDIDATE}`;
 const STALE_MS = 180_000;
 // Use the browser's local calendar: retire the Chat exemption on December 1.
 const CHAT_NOTE_END = new Date(2026, 11, 1).getTime();
 const SVG_NS = 'http://www.w3.org/2000/svg';
 // Keep this literal in both worlds: a shared runtime import makes CRX emit a
 // chrome.runtime loader, which cannot execute in MAIN world.
-const NATIVE_QUOTA_SELECTOR =
-  'nav[data-app-navigation-rail] button[aria-description]:has(use[href*="#codex-icon-usage-"])';
+const NATIVE_QUOTA_SELECTOR = 'button[aria-description]:has(use[href*="#codex-icon-usage-"])';
 type Widget = {
   button: HTMLButtonElement;
   progress: SVGCircleElement;
@@ -42,8 +43,10 @@ const CSS = `
 .gv-quota-track{opacity:.22}.gv-quota-progress{transform:rotate(-90deg);transform-origin:10px 10px}
 .gv-quota-ring[data-unknown=true] .gv-quota-track{stroke-dasharray:8 6;opacity:.5}
 .gv-quota-ring[data-stale=true]{opacity:.65}
-.gv-quota-sidebar-slot{display:flex;flex:none;width:100%;justify-content:center;align-items:center;margin-block:2px}
-.gv-quota-sidebar-slot .gv-quota-ring{width:36px;height:36px;margin:0}
+/* Paint above the collapsed rail's absolute click-to-expand button, like its native rows. */
+.gv-quota-sidebar-slot{position:relative;display:flex;flex:none;width:100%;justify-content:center;align-items:center;margin-block:2px}
+.gv-quota-footer-ring[hidden]{display:none}
+.gv-quota-footer-ring,.gv-quota-sidebar-slot .gv-quota-ring{width:36px;height:36px;margin:0}
 .gv-quota-native-replaced{display:none!important}
 #${PANEL_ID}{position:fixed;z-index:2147483000;width:288px;max-width:calc(100vw - 20px);box-sizing:border-box;padding:16px;border-radius:17px;border:1px solid var(--color-border,var(--border-default,rgba(128,128,128,.2)));background:var(--color-surface,var(--main-surface-primary,#202020));color:var(--color-text-primary,#eee);box-shadow:0 14px 44px rgba(0,0,0,.24),0 3px 10px rgba(0,0,0,.1);font:13px/1.45 ui-sans-serif,system-ui,sans-serif;opacity:0;visibility:hidden;pointer-events:none;transform:translateY(6px) scale(.96);transform-origin:bottom center;transition:opacity 130ms ease,transform 260ms cubic-bezier(.22,1.3,.36,1),visibility 0s 150ms}
 #${PANEL_ID}[data-placement=side]{transform:translateX(-5px) scale(.96);transform-origin:left center}
@@ -100,14 +103,24 @@ export function startQuotaRing(): () => void {
   let freshnessTimer: number | null = null;
   let mountTimer: number | null = null;
   let nativeTimer: number | null = null;
-  let nativeRail: Element | null = null;
+  let nativeHost: Element | null = null;
   let nativeButton: Element | null = null;
   let nativeDescription: string | null = null;
   let nativeReady = false;
   let replacedNative: Element | null = null;
   const updateNativeReplacement = () => {
-    const hasRailWidget = [...widgets].some(widget => !widget.form && widget.anchor.isConnected && widget.button.isConnected);
-    const next = nativeReady && hasRailWidget ? nativeButton : null;
+    const sidebarWidget = [...widgets].find(
+      (w) => !w.form && w.anchor.isConnected && w.button.isConnected,
+    );
+    const next =
+      nativeReady &&
+      sidebarWidget &&
+      (sidebarWidget.wrapper
+        ? nativeHost?.contains(sidebarWidget.anchor)
+        : sidebarWidget.anchor === nativeButton)
+        ? nativeButton
+        : null;
+    if (sidebarWidget && !sidebarWidget.wrapper) sidebarWidget.button.hidden = !next;
     if (replacedNative === next) return;
     replacedNative?.classList.remove('gv-quota-native-replaced');
     next?.classList.add('gv-quota-native-replaced');
@@ -331,17 +344,23 @@ export function startQuotaRing(): () => void {
     widgets.add(widget);
     return widget;
   };
+  const requestNativeRead = (button: Element) => {
+    window.postMessage(
+      { __gvType: 'gv-quota-native', footer: !!button.closest(FLAT_SIDEBAR) },
+      location.origin,
+    );
+  };
   const readNative = () => {
     nativeTimer = null;
     if (stopped) return;
-    const button = nativeRail?.querySelector(NATIVE_QUOTA_SELECTOR) ?? null;
+    const button = nativeHost?.querySelector(NATIVE_QUOTA_SELECTOR) ?? null;
     const description = button?.getAttribute('aria-description') ?? null;
     if (button === nativeButton && description === nativeDescription) return;
     nativeReady = false;
     nativeButton = button;
     nativeDescription = description;
     updateNativeReplacement();
-    if (button) window.postMessage({ __gvType: 'gv-quota-native' }, location.origin);
+    if (button) requestNativeRead(button);
   };
   const nativeObserver = new MutationObserver((mutations) => {
     // Ignore our own rendering and native ring animation style/class changes.
@@ -360,8 +379,26 @@ export function startQuotaRing(): () => void {
   const mount = () => {
     mountTimer = null;
     if (stopped) return;
+    const flat = document.querySelector<HTMLElement>(FLAT_SIDEBAR);
+    const footerButton =
+      flat && !flat.closest('[data-app-shell-sidebar-open="false"]')
+        ? flat.querySelector<HTMLElement>(NATIVE_QUOTA_SELECTOR)
+        : null;
+    const avatars = footerButton
+      ? null
+      : document.querySelectorAll<HTMLElement>(
+          `${QUOTA_RAIL_AVATAR_SELECTOR}:not(${NATIVE_QUOTA_SELECTOR})`,
+        );
+    const avatar = avatars?.item(avatars.length - 1);
+    const rail = avatar?.closest(APP_SHELL_NAVIGATION_RAIL_SELECTOR);
+    const sidebarAnchor = footerButton ?? avatar;
     for (const widget of widgets) {
-      if (widget.anchor.isConnected && widget.button.isConnected) continue;
+      if (
+        widget.anchor.isConnected &&
+        widget.button.isConnected &&
+        (widget.form || widget.anchor === sidebarAnchor)
+      )
+        continue;
       if (active === widget) hide();
       widget.button.remove();
       widget.wrapper?.remove();
@@ -384,24 +421,28 @@ export function startQuotaRing(): () => void {
         [...widgets].find((w) => w.anchor === anchor) ?? createWidget(anchor, form, null);
       if (insertion.previousElementSibling !== widget.button) insertion.before(widget.button);
     }
-    const avatars = document.querySelectorAll<HTMLElement>(QUOTA_RAIL_AVATAR_SELECTOR);
-    const avatar = avatars.item(avatars.length - 1);
-    const rail = avatar?.closest(APP_SHELL_NAVIGATION_RAIL_SELECTOR);
-    if (avatar && rail && ![...widgets].some((w) => w.anchor === avatar)) {
+    if (footerButton) {
+      const widget =
+        [...widgets].find((w) => w.anchor === footerButton) ??
+        createWidget(footerButton, null, null);
+      widget.button.classList.add('gv-quota-footer-ring');
+      if (footerButton.previousElementSibling !== widget.button) footerButton.before(widget.button);
+    } else if (avatar && rail && ![...widgets].some((w) => w.anchor === avatar)) {
       let footer = avatar;
       while (footer.parentElement && footer.parentElement !== rail) footer = footer.parentElement;
       const wrapper = div('gv-quota-sidebar-slot');
       footer.before(wrapper);
       wrapper.appendChild(createWidget(avatar, null, wrapper).button);
     }
-    if (rail !== nativeRail) {
+    const host = footerButton?.parentElement ?? rail ?? null;
+    if (host !== nativeHost) {
       nativeObserver.disconnect();
-      nativeRail = rail ?? null;
+      nativeHost = host;
       nativeButton = null;
       nativeDescription = null;
       nativeReady = false;
-      if (nativeRail)
-        nativeObserver.observe(nativeRail, {
+      if (nativeHost)
+        nativeObserver.observe(nativeHost, {
           subtree: true,
           childList: true,
           attributes: true,
@@ -424,6 +465,17 @@ export function startQuotaRing(): () => void {
       if (mutation.type === 'attributes') {
         const target = mutation.target;
         if (
+          mutation.attributeName === 'data-app-shell-sidebar-open' ||
+          mutation.attributeName === 'data-sidebar-flat' ||
+          (mutation.attributeName === 'aria-description' &&
+            target instanceof Element &&
+            target.closest(FLAT_SIDEBAR) &&
+            !nativeHost?.contains(target))
+        ) {
+          scheduleMount();
+          return;
+        }
+        if (
           target instanceof HTMLElement &&
           target.closest('form') &&
           (target.matches(QUOTA_COMPOSER_ANCHOR_SELECTOR) ||
@@ -441,7 +493,11 @@ export function startQuotaRing(): () => void {
         )
           continue;
         // Only search newly mounted subtrees, never rescan the document per token.
-        if (node.matches(MOUNT_ANCHORS) || node.querySelector(MOUNT_ANCHORS)) {
+        if (
+          node.matches(MOUNT_ANCHORS) ||
+          node.querySelector(MOUNT_ANCHORS) ||
+          (node instanceof SVGElement && node.closest(FOOTER_CANDIDATE))
+        ) {
           scheduleMount();
           return;
         }
@@ -460,6 +516,17 @@ export function startQuotaRing(): () => void {
         next.snapshot.capturedAt < state.snapshot.capturedAt)
     )
       return;
+    // Account hydration can invalidate an early native read without remounting
+    // the footer. Recheck on fresh quota data; a replay or native reply cannot loop.
+    if (
+      !nativeReady &&
+      nativeButton &&
+      event.data.nativeReady === undefined &&
+      next.snapshot &&
+      (next.epoch !== state.epoch || next.snapshot.capturedAt !== state.snapshot?.capturedAt)
+    ) {
+      requestNativeRead(nativeButton);
+    }
     state = next;
     if (!state.snapshot) nativeReady = false;
     else if (typeof event.data.nativeReady === 'boolean') nativeReady = event.data.nativeReady;
@@ -507,7 +574,13 @@ export function startQuotaRing(): () => void {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['class', 'style'],
+    attributeFilter: [
+      'class',
+      'style',
+      'data-sidebar-flat',
+      'data-app-shell-sidebar-open',
+      'aria-description',
+    ],
   });
   mount();
   window.postMessage({ __gvType: 'gv-quota-subscribe' }, location.origin);

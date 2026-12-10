@@ -134,7 +134,11 @@ export function createQuotaMirror() {
       publish(); // In-memory replay; no sessionStorage or new request.
     } else if (event.data.__gvType === 'gv-quota-native' && enabled) {
       try {
-        const button = document.querySelector(NATIVE_QUOTA_SELECTOR);
+        const scope =
+          event.data.footer === true
+            ? '#app-shell-sidebar [data-sidebar-flat="true"]'
+            : 'nav[data-app-navigation-rail]';
+        const button = document.querySelector(`${scope} ${NATIVE_QUOTA_SELECTOR}`);
         const raw = button ? record(readNativeQuota(button)) : null;
         const next = raw && normalizeQuotaSnapshot(raw);
         if (!next?.windows.length || (account && raw?.account_id !== account)) {

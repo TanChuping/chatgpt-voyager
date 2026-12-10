@@ -1,6 +1,6 @@
-/** November 2026 rail usage button. Match the icon, not translated labels or CSS hashes. */
+/** Native sidebar usage button. Match the icon, not translated labels or CSS hashes. */
 export const NATIVE_QUOTA_SELECTOR =
-  'nav[data-app-navigation-rail] button[aria-description]:has(use[href*="#codex-icon-usage-"])';
+  'button[aria-description]:has(use[href*="#codex-icon-usage-"])';
 
 type Fiber = {
   return?: Fiber;

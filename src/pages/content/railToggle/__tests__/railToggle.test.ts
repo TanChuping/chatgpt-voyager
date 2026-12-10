@@ -226,6 +226,22 @@ describe('icon rail toggle', () => {
     ).toBe(true);
   });
 
+  it('releases the saved fold on the flat shell and restores it when the separate rail returns', async () => {
+    stored = { gvRailCollapsed: true };
+    const shell = document.querySelector('[data-app-shell-frame]')!;
+    shell.setAttribute('data-app-shell-feature-navigation', 'false');
+    startRailToggle();
+    expect(document.querySelector(BUTTON)).toBeNull();
+    shell.removeAttribute('data-app-shell-feature-navigation');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('aside')!.hasAttribute('data-gv-rail-folded')).toBe(true);
+    shell.setAttribute('data-app-shell-feature-navigation', 'false');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('[data-gv-rail-folded], [data-gv-rail-content-width]')).toBeNull();
+    expect(document.querySelector(BUTTON)).toBeNull();
+    expect(stored.gvRailCollapsed).toBe(true);
+  });
+
   it('gives the rail back when the panel collapses', async () => {
     stored = { gvRailCollapsed: true };
     startRailToggle();

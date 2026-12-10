@@ -409,6 +409,14 @@ function onWideChange(): void {
   if (started) syncFold(false);
 }
 
+function clearRailLayout(): void {
+  document.querySelectorAll(`[${BUTTON_ATTR}]`).forEach((button) => button.remove());
+  document.querySelectorAll(`[${FOLDED_ATTR}]`).forEach((el) => el.removeAttribute(FOLDED_ATTR));
+  document
+    .querySelectorAll(`[${CONTENT_WIDTH_ATTR}]`)
+    .forEach((el) => el.removeAttribute(CONTENT_WIDTH_ATTR));
+}
+
 export function startRailToggle(): () => void {
   if (started) return stopRailToggle;
   started = true;
@@ -421,20 +429,43 @@ export function startRailToggle(): () => void {
   }
   style.textContent = buildStyle();
 
-  ensureButton();
+  // The flat shell keeps a second, collapsed-only rail in the DOM. Applying the
+  // saved fold to it subtracts 52px from a sidebar which already has no rail.
+  let flatShell: Element | null = null;
+  let railActive = false;
+  const syncLayout = () => {
+    if (
+      flatShell?.isConnected &&
+      flatShell.getAttribute('data-app-shell-feature-navigation') === 'false'
+    )
+      return;
+    const rail = document.querySelector(RAIL);
+    flatShell = rail?.closest('[data-app-shell-feature-navigation="false"]') ?? null;
+    if (flatShell || !rail) {
+      if (railActive) {
+        clearRailLayout();
+        hideTooltip();
+      }
+      railActive = false;
+      return;
+    }
+    railActive = true;
+    ensureButton();
+    syncFold(false);
+  };
+  syncLayout();
   // Synchronously, so the button — and with it the fold — is back in the same
   // frame ChatGPT re-renders the panel, and the rail returns the moment the
   // panel collapses.
   observer = new MutationObserver(() => {
     if (!started) return;
-    ensureButton();
-    syncFold(false);
+    syncLayout();
   });
   observer.observe(document.body, {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['data-app-shell-sidebar-open'],
+    attributeFilter: ['data-app-shell-sidebar-open', 'data-app-shell-feature-navigation'],
   });
   wideQuery = window.matchMedia?.(WIDE_QUERY) ?? null;
   wideQuery?.addEventListener('change', onWideChange);
@@ -478,11 +509,7 @@ export function stopRailToggle(): void {
     } catch {}
     storageListener = null;
   }
-  document.querySelectorAll(`[${BUTTON_ATTR}]`).forEach((button) => button.remove());
-  document.querySelectorAll(`[${FOLDED_ATTR}]`).forEach((el) => el.removeAttribute(FOLDED_ATTR));
-  document
-    .querySelectorAll(`[${CONTENT_WIDTH_ATTR}]`)
-    .forEach((el) => el.removeAttribute(CONTENT_WIDTH_ATTR));
+  clearRailLayout();
   document.getElementById(TOOLTIP_ID)?.remove();
   document.getElementById(STYLE_ID)?.remove();
 }
