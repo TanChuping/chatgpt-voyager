@@ -3067,9 +3067,12 @@ export class TimelineManager {
   private computeScrollTopForElement(targetElement: HTMLElement): number {
     const container = this.scrollContainer;
     if (!container) return 0;
-    const containerRect = container.getBoundingClientRect();
-    const targetRect = targetElement.getBoundingClientRect();
-    return targetRect.top - containerRect.top + container.scrollTop;
+    // ChatGPT overlays its title bar and fade on the scroller. Explicit
+    // scrollTop writes bypass the native scroll-padding used by scrollIntoView.
+    const padding = getComputedStyle(container).scrollPaddingTop;
+    const offset = Number.parseFloat(padding) || 0;
+    const inset = padding?.endsWith('%') ? (container.clientHeight * offset) / 100 : offset;
+    return this.computeElementTopInScrollContainer(targetElement) - inset;
   }
 
   private setActiveTurnFromNavigation(targetId?: string | null): void {
@@ -4092,7 +4095,7 @@ export class TimelineManager {
     const anchor =
       (marker.element.querySelector('[data-message-author-role]') as HTMLElement | null) ??
       marker.element;
-    const messageTop = this.computeScrollTopForElement(anchor);
+    const messageTop = this.computeElementTopInScrollContainer(anchor);
     const targetPosition =
       messageTop + pin.yOffset - Math.round(this.scrollContainer.clientHeight * 0.22);
     this.smoothScrollToPosition(targetPosition, duration, pin.turnId, true);
@@ -4679,6 +4682,18 @@ export class TimelineManager {
     this.releaseExpiredProgrammaticScrollLock();
     if (this.isScrolling || !this.scrollContainer || this.markers.length === 0) return;
     const scrollTop = this.scrollContainer.scrollTop;
+    // At the bottom a short final exchange cannot reach the 45% reading line.
+    // Keep the explicit selection until user input releases the navigation anchor.
+    const selected = this.navigationAnchor?.id;
+    if (
+      selected &&
+      this.markerMap.has(selected) &&
+      Math.abs(scrollTop - this.getScrollBounds().max) <= 1
+    ) {
+      this.clearPendingReverseActive();
+      if (this.activeTurnId !== selected) this.setActiveTurnFromNavigation(selected);
+      return;
+    }
     const ref = scrollTop + this.scrollContainer.clientHeight * 0.45;
     let activeId = this.markers[0].id;
     const liveActiveId = this.shouldComputeActiveFromLiveRects()

@@ -204,6 +204,38 @@ describe('thread mirror (2026-09 virtualised thread)', () => {
     expect(anchors()).toHaveLength(0);
   });
 
+  it('pairs December list.rows with the inner layout ref and checks the outer owner', () => {
+    history.replaceState({}, '', '/c/server-id');
+    const page = ownedPage('local-chatgpt:new', K1, true);
+    setOwnerState(page, {
+      conversationId: 'local-chatgpt:new',
+      scrollStateConversationId: 'server-id',
+    });
+    const row = page.querySelector('[data-turn-key]')! as unknown as Fiber;
+    const list = ((row['__reactFiber$test'] as Fiber).return as Fiber).return as Fiber;
+    const props = { rows: [entry(K1, 'first'), entry(K2, 'second')] };
+    list.memoizedProps = { list: props, environment: {} };
+    list.return = { memoizedProps: props, return: list.return };
+    list.memoizedState = {
+      memoizedState: { current: { turnKeys: [K1, K2], renderedRange: [0, 1] } },
+      next: {
+        memoizedState: {
+          current: { turnKeys: [K1, K2], topOffsetsPx: [0, 558.1], heightsPx: [546, 156] },
+        },
+      },
+    };
+
+    expect(syncThreadMirror()).toBe(2);
+    expect(anchors().map((a) => [a.dataset.gvText, a.style.top])).toEqual([
+      ['first', '0px'],
+      ['second', '558px'],
+    ]);
+    expect(page.querySelector('main')!.dataset.gvThreadStatus).toBe('ready');
+    history.replaceState({}, '', '/c/another-id');
+    expect(syncThreadMirror()).toBe(0);
+    expect(anchors()).toHaveLength(0);
+  });
+
   it('uses the committed alternate beyond 300 provider ancestors, not stale measurements', () => {
     const container = renderVirtualList([K1], [0], [280], [entry(K1, 'old')]);
     const row = container.querySelector('[data-turn-key]')! as unknown as Fiber;

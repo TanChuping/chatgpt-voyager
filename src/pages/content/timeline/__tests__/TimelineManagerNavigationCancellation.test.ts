@@ -14,6 +14,8 @@ type Navigation = {
   setupEventListeners: () => void;
   handleStarredMessageNavigation: () => void;
   markerMap: Map<string, { id: string; element: HTMLElement }>;
+  markers: Array<{ id: string; element: HTMLElement }>;
+  computeActiveByScroll: () => void;
   refreshForThreadChange: () => void;
   refreshCriticalElementsFromDocument: () => boolean;
   ui: { timelineBar: HTMLElement | null };
@@ -109,6 +111,44 @@ describe('timeline navigation ownership', () => {
     nav.smoothScrollTo(anchor, 0, 'u-turn');
     vi.advanceTimersByTime(700);
     expect(scroller.scrollTop).toBe(1700);
+    manager.destroy();
+  });
+
+  it('keeps the prompt below the native header on both the jump and the mounted correction', () => {
+    const { manager, nav, scroller, target } = harness();
+    const main = document.createElement('main');
+    document.body.appendChild(main);
+    main.appendChild(scroller);
+    scroller.style.scrollPaddingTop = '80px';
+    const anchor = target(1000);
+    anchor.setAttribute('data-gv-thread-anchor', 'turn');
+    nav.smoothScrollTo(anchor, 0, 'u-turn');
+    expect(scroller.scrollTop).toBe(920);
+    const row = target(1200);
+    row.setAttribute('data-turn-key', 'turn');
+    vi.advanceTimersByTime(700);
+    expect(row.getBoundingClientRect().top).toBe(80);
+    manager.destroy();
+  });
+
+  it('keeps a clicked short last turn active at the scroll limit until manual input', () => {
+    const { manager, nav, scroller, target } = harness();
+    nav.ui.timelineBar = document.createElement('div');
+    document.body.appendChild(nav.ui.timelineBar);
+    nav.setupEventListeners();
+    const first = { id: 'first', element: target(9000) };
+    const last = { id: 'last', element: target(9800) };
+    nav.markers = [first, last];
+    nav.markerMap = new Map(nav.markers.map((m) => [m.id, m]));
+    nav.smoothScrollTo(last.element, 0, last.id);
+    vi.advanceTimersByTime(700);
+    expect(scroller.scrollTop).toBe(9400);
+    nav.computeActiveByScroll();
+    expect(nav.activeTurnId).toBe(last.id);
+    scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -100 }));
+    scroller.scrollTop = 9300;
+    nav.computeActiveByScroll();
+    expect(nav.activeTurnId).toBe(first.id);
     manager.destroy();
   });
 

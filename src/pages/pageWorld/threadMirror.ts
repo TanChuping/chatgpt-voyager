@@ -12,7 +12,7 @@
  * as the user scrolls up. A DOM-only timeline therefore sees ~6 turns.
  *
  * The list component keeps everything the timeline needs in React state:
- * `props.entries[i].turn.items` holds the user message (id, text, attachments)
+ * each row's `turn.items` holds the user message (id, text, attachments)
  * and a ref holds the layout `{turnKeys, topOffsetsPx, heightsPx}` relative to
  * the list's own `position: relative` container — verified to match the
  * mounted rows to the pixel. React internals are MAIN-world only, so this
@@ -31,8 +31,7 @@
  * --------
  * - Read-only towards React; the only DOM we touch is our own anchor layer.
  * - Everything is wrapped: this must NEVER throw into ChatGPT's own code.
- * - On any structural change it simply stops producing anchors and the
- *   timeline falls back to its DOM selectors.
+ * - Without a verified list the app-shell timeline waits for a ready mirror.
  */
 
 type Dict = Record<string, unknown>;
@@ -196,10 +195,11 @@ function findThreadList(): ThreadList | null {
       props.conversationId === conversationId
     )
       resolvedScrollOwner = props.scrollStateConversationId;
-    // The generic virtualizer now calls the same turn records `rows`; the
-    // parent still exposes `entries` but no longer owns the layout ref.
-    const entries = Array.isArray(props?.rows)
-      ? props.rows
+    // December moved the layout ref to a child receiving { list, environment }.
+    // Read rows on that same fiber; the outer wrapper has rows but no layout.
+    const rows = props?.rows ?? asDict(props?.list)?.rows;
+    const entries = Array.isArray(rows)
+      ? rows
       : Array.isArray(props?.entries)
         ? props.entries
         : null;
