@@ -2,20 +2,6 @@
 
 [简体中文](README.zh-CN.md) · **English**
 
-> **Using the merged Chat and Cowork interface?** My account hasn’t received it yet. If a Voyager feature stops working, a sanitized snapshot of the **full page DOM** would help me see what changed. [Open an issue](https://github.com/TanChuping/chatgpt-voyager/issues/new) with the affected feature, steps to reproduce and the reviewed TXT file. I’ll test the new interface myself and work on fixes once I have access.
-
-<details>
-<summary>Capture the page with an agent · expand to copy the prompt</summary>
-
-```text
-Use Computer Use or Browser Use to reproduce the issue in a test chat with no private content.
-Export the entire rendered page DOM as a static TXT file, including the sidebar, messages, composer and open menus.
-Preserve the nodes, hierarchy, layout and styles. Remove scripts, credentials and hidden data.
-Anonymize account details, chat text, links and IDs. Save locally so I can review the file and upload it myself.
-```
-
-</details>
-
 Voyager helps you organize ChatGPT conversations, find your place in a long answer and keep notes across chats. It’s a free Chrome and Edge extension based on [Gemini Voyager](https://github.com/Nagi-ovo/gemini-voyager).
 
 [Chrome Web Store](https://chromewebstore.google.com/detail/gpt-voyager/ofhnmgjaffpdldimjdenjoneocicolfi) · [Latest release](https://github.com/TanChuping/chatgpt-voyager/releases/latest) · [Report an issue](https://github.com/TanChuping/chatgpt-voyager/issues)

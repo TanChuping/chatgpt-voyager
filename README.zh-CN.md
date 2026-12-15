@@ -2,20 +2,6 @@
 
 **简体中文** · [English](README.md)
 
-> **征集 Chat 与 Cowork 合并灰测版的整页 DOM。** 我的账号还没收到新界面，暂时无法自己复现插件在灰测版里的问题。如果你已经收到更新，发现某个功能失效，欢迎[新建 issue](https://github.com/TanChuping/chatgpt-voyager/issues/new)，写下失效的功能和复现步骤，附上检查过的脱敏 TXT 文件。等我的账号收到更新，我会自己调试修复。
-
-<details>
-<summary>用 Agent 导出整页 DOM · 展开复制提示词</summary>
-
-```text
-请用 Computer Use 或 Browser Use 在没有私人内容的测试聊天里复现故障。
-把当时渲染的整页 DOM 导出为静态 TXT，包括侧栏、正文、输入框和打开的菜单。
-尽量保留全部节点、层级、布局和样式。移除脚本、凭据和隐藏数据，匿名化账号、聊天文字、链接和标识。
-仅保存到本地，交给我检查后自行上传。
-```
-
-</details>
-
 Voyager 帮你整理 ChatGPT 对话，在长回答里找回读到的位置，把值得留的原句和笔记存下来。这是一款基于 [Gemini Voyager](https://github.com/Nagi-ovo/gemini-voyager) 开发的免费 Chrome 和 Edge 扩展。
 
 [Chrome 应用商店](https://chromewebstore.google.com/detail/gpt-voyager/ofhnmgjaffpdldimjdenjoneocicolfi) · [最新安装包](https://github.com/TanChuping/chatgpt-voyager/releases/latest) · [问题反馈](https://github.com/TanChuping/chatgpt-voyager/issues)
