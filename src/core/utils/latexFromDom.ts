@@ -128,12 +128,12 @@ function recoverSourceHeuristically(node: Element): string | null {
       const value = attr.value.trim();
       if (!value || value.length > MAX_SOURCE_LENGTH) continue;
       if (TEX_MARKER.test(value) || (ariaLabel && value === ariaLabel)) {
-        return normalizeLatexWhitespace(value);
+        return attr.value;
       }
     }
 
     if (ariaLabel && ariaLabel.length <= MAX_SOURCE_LENGTH && TEX_MARKER.test(ariaLabel)) {
-      return normalizeLatexWhitespace(ariaLabel);
+      return el.getAttribute('aria-label');
     }
   }
 
@@ -146,22 +146,28 @@ function recoverSourceHeuristically(node: Element): string | null {
  * recovery ladder with the selection-copy path.
  */
 export function recoverMathSource(node: Element): string | null {
+  const source = recoverRawMathSource(node);
+  return source === null ? null : normalizeLatexWhitespace(source);
+}
+
+/** Anki needs the original TeX, including spaces and line breaks inside commands. */
+export function recoverRawMathSource(node: Element): string | null {
   for (const attribute of KNOWN_SOURCE_ATTRIBUTES) {
-    const own = node.getAttribute?.(attribute)?.trim();
-    if (own) return normalizeLatexWhitespace(own);
+    const own = node.getAttribute?.(attribute);
+    if (own?.trim()) return own;
 
-    const wrapper = node.closest?.(`[${attribute}]`)?.getAttribute(attribute)?.trim();
-    if (wrapper) return normalizeLatexWhitespace(wrapper);
+    const wrapper = node.closest?.(`[${attribute}]`)?.getAttribute(attribute);
+    if (wrapper?.trim()) return wrapper;
 
-    const nested = node.querySelector?.(`[${attribute}]`)?.getAttribute(attribute)?.trim();
-    if (nested) return normalizeLatexWhitespace(nested);
+    const nested = node.querySelector?.(`[${attribute}]`)?.getAttribute(attribute);
+    if (nested?.trim()) return nested;
   }
 
   const xtex = node.querySelector?.('annotation[encoding="application/x-tex"]');
-  if (xtex?.textContent?.trim()) return normalizeLatexWhitespace(xtex.textContent);
+  if (xtex?.textContent?.trim()) return xtex.textContent;
 
   const anyAnnotation = node.querySelector?.('annotation');
-  if (anyAnnotation?.textContent?.trim()) return normalizeLatexWhitespace(anyAnnotation.textContent);
+  if (anyAnnotation?.textContent?.trim()) return anyAnnotation.textContent;
 
   return recoverSourceHeuristically(node);
 }

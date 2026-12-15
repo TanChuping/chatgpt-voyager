@@ -380,6 +380,9 @@
   "chatWidth": {
     "message": "Chatbreite"
   },
+  "visualWidth": {
+    "message": "Max. Breite für Grafiken"
+  },
   "chatWidthNarrow": {
     "message": "Schmal"
   },
@@ -478,6 +481,15 @@
   },
   "formulaCopyFormatNotion": {
     "message": "Notion ($$)"
+  },
+  "formulaCopyFormatAnki": {
+    "message": "Anki MathJax"
+  },
+  "formulaCopyAnkiInline": {
+    "message": "Alle Formeln in Inline-Formeln umwandeln"
+  },
+  "formulaCopyAnkiInlineHint": {
+    "message": "Nur die Begrenzungszeichen ändern sich. Abgesetzte Formeln bleiben im eigenen Absatz."
   },
   "folder_search_placeholder": {
     "message": "Ordner und Chats suchen"

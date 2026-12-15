@@ -380,6 +380,9 @@
   "chatWidth": {
     "message": "Ширина чата"
   },
+  "visualWidth": {
+    "message": "Макс. ширина визуализаций"
+  },
   "chatWidthNarrow": {
     "message": "Узкая"
   },
@@ -478,6 +481,15 @@
   },
   "formulaCopyFormatNotion": {
     "message": "Notion ($$)"
+  },
+  "formulaCopyFormatAnki": {
+    "message": "Anki MathJax"
+  },
+  "formulaCopyAnkiInline": {
+    "message": "Сделать все формулы внутристрочными"
+  },
+  "formulaCopyAnkiInlineHint": {
+    "message": "Меняются только разделители. Отдельно стоящие формулы остаются в своих абзацах."
   },
   "folder_search_placeholder": {
     "message": "Поиск папок и чатов"

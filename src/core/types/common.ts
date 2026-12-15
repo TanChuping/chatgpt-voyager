@@ -67,6 +67,8 @@ export const StorageKeys = {
   // UI customization
   CHAT_WIDTH: 'gptChatWidth',
   CHAT_WIDTH_ENABLED: 'gvChatWidthEnabled',
+  VISUAL_WIDTH: 'gvVisualWidth',
+  VISUAL_WIDTH_ENABLED: 'gvVisualWidthEnabled',
   CHAT_FONT_SIZE: 'gvChatFontSize',
   CHAT_FONT_SIZE_ENABLED: 'gvChatFontSizeEnabled',
   CODE_FONT_SIZE: 'gvCodeFontSize',
@@ -112,6 +114,7 @@ export const StorageKeys = {
   // Global settings
   LANGUAGE: 'language',
   FORMULA_COPY_FORMAT: 'gvFormulaCopyFormat',
+  FORMULA_COPY_ANKI_INLINE: 'gvFormulaCopyAnkiInline',
   HIDE_PROMPT_MANAGER: 'gvHidePromptManager',
   MERMAID_ENABLED: 'gvMermaidEnabled',
   QUOTE_REPLY_ENABLED: 'gvQuoteReplyEnabled',
@@ -233,5 +236,13 @@ export const StorageKeys = {
   ANNOUNCEMENT_LAST_BUBBLE_AT: 'gvAnnouncementLastBubbleAt',
   ANNOUNCEMENT_LAST_SEEN_AT: 'gvAnnouncementLastSeenAt',
 } as const;
+
+const FORMULA_COPY_FORMATS = ['latex', 'unicodemath', 'no-dollar', 'desmos', 'notion', 'anki'] as const;
+
+export type FormulaCopyFormat = (typeof FORMULA_COPY_FORMATS)[number];
+
+export function isFormulaCopyFormat(value: unknown): value is FormulaCopyFormat {
+  return typeof value === 'string' && (FORMULA_COPY_FORMATS as readonly string[]).includes(value);
+}
 
 export type StorageKey = (typeof StorageKeys)[keyof typeof StorageKeys];

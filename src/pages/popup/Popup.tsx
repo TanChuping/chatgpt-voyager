@@ -9,8 +9,16 @@ import browser from 'webextension-polyfill';
 import { PROJECT_REPOSITORY_URL } from '@/core/constants/project';
 import { CARD_REFRESH_MS, loadMysteryCard } from '@/core/services/mysteryCardFeed';
 import { cardText, renderMysteryCard, type MysteryCard } from '@/core/services/mysteryCard';
-import { StorageKeys } from '@/core/types/common';
-import { editedLayoutWidth, layoutWidthEnabled, layoutWidthPercent } from '@/core/utils/layoutWidth';
+import { type FormulaCopyFormat, StorageKeys } from '@/core/types/common';
+import { watchFormulaCopySettings } from '@/features/formulaCopy/settings';
+import {
+  VISUAL_WIDTH,
+  editedLayoutWidth,
+  isVisualWidth,
+  layoutWidthEnabled,
+  layoutWidthPercent,
+  visualWidthPercent,
+} from '@/core/utils/layoutWidth';
 import {
   DEFAULT_SINGLE_CONV_EXPORT_FORMAT,
   type SingleConvExportFormat,
@@ -31,7 +39,6 @@ import WidthSlider from './components/WidthSlider';
 import { createSettingWriteQueue } from './settingWrites';
 
 type ScrollMode = 'jump' | 'flow';
-type FormulaCopyFormat = 'latex' | 'unicodemath' | 'no-dollar' | 'notion' | 'desmos';
 type PromptViewMode = 'compact' | 'comfortable';
 type PopupNotice = {
   key: TranslationKey;
@@ -341,6 +348,7 @@ function SupportPopover({ label }: { label: string }) {
 
 const layoutSettingKeys = [
   StorageKeys.CHAT_WIDTH, StorageKeys.CHAT_WIDTH_ENABLED,
+  StorageKeys.VISUAL_WIDTH, StorageKeys.VISUAL_WIDTH_ENABLED,
   StorageKeys.EDIT_INPUT_WIDTH, StorageKeys.EDIT_INPUT_WIDTH_ENABLED,
   StorageKeys.CHAT_FONT_SIZE, StorageKeys.CODE_FONT_SIZE,
 ];
@@ -362,7 +370,18 @@ async function writePopupSetting(items: Record<string, unknown>): Promise<void> 
     }
     if (normalizeNumber(current, defaultValue, min, max) === desired) return;
   }
-  if (key === StorageKeys.CHAT_WIDTH_ENABLED || key === StorageKeys.EDIT_INPUT_WIDTH_ENABLED) {
+  if (key === StorageKeys.VISUAL_WIDTH) {
+    const current = (await browser.storage.sync.get(key))[key];
+    if (!isVisualWidth(desired) || (current !== undefined && !isVisualWidth(current))) {
+      throw new Error('Unrecognized visual width');
+    }
+    if (visualWidthPercent(current) === desired) return;
+  }
+  if (
+    key === StorageKeys.CHAT_WIDTH_ENABLED ||
+    key === StorageKeys.VISUAL_WIDTH_ENABLED ||
+    key === StorageKeys.EDIT_INPUT_WIDTH_ENABLED
+  ) {
     const flag = (await browser.storage.sync.get(key))[key];
     if (flag !== undefined && typeof flag !== 'boolean') throw new Error('Unrecognized stored width switch');
   }
@@ -433,6 +452,8 @@ export default function Popup() {
 
   const [chatWidthEnabled, setChatWidthEnabled] = useState(false);
   const [chatWidth, setChatWidth] = useState(CHAT_PERCENT.defaultValue);
+  const [visualWidthEnabled, setVisualWidthEnabled] = useState(false);
+  const [visualWidth, setVisualWidth] = useState(VISUAL_WIDTH.defaultValue);
   const [chatFontSizeEnabled, setChatFontSizeEnabled] = useState(false);
   const [chatFontSize, setChatFontSize] = useState(CHAT_FONT_SIZE.defaultValue);
   const [codeFontSizeEnabled, setCodeFontSizeEnabled] = useState(false);
@@ -478,6 +499,16 @@ export default function Popup() {
       Object.assign(layoutSettings.current, changed);
       if (StorageKeys.CHAT_WIDTH in changed || StorageKeys.CHAT_WIDTH_ENABLED in changed) {
         renderWidth(StorageKeys.CHAT_WIDTH, StorageKeys.CHAT_WIDTH_ENABLED, CHAT_PERCENT.defaultValue, setChatWidth, setChatWidthEnabled);
+      }
+      if (StorageKeys.VISUAL_WIDTH in changed) {
+        const percent = visualWidthPercent(changed[StorageKeys.VISUAL_WIDTH]);
+        settingWrites.acknowledge({ [StorageKeys.VISUAL_WIDTH]: percent });
+        setVisualWidth(percent);
+      }
+      if (StorageKeys.VISUAL_WIDTH_ENABLED in changed) {
+        const enabled = changed[StorageKeys.VISUAL_WIDTH_ENABLED] === true;
+        settingWrites.acknowledge({ [StorageKeys.VISUAL_WIDTH_ENABLED]: enabled });
+        setVisualWidthEnabled(enabled);
       }
       if (StorageKeys.EDIT_INPUT_WIDTH in changed || StorageKeys.EDIT_INPUT_WIDTH_ENABLED in changed) {
         renderWidth(StorageKeys.EDIT_INPUT_WIDTH, StorageKeys.EDIT_INPUT_WIDTH_ENABLED, EDIT_PERCENT.defaultValue, setEditInputWidth, setEditInputWidthEnabled);
@@ -529,6 +560,21 @@ export default function Popup() {
   const [responseCompleteNotification, setResponseCompleteNotification] = useState(true);
 
   const [formulaCopyFormat, setFormulaCopyFormat] = useState<FormulaCopyFormat>('latex');
+  const [ankiInline, setAnkiInline] = useState(false);
+  useEffect(
+    () =>
+      watchFormulaCopySettings(
+        (format) => {
+          settingWrites.acknowledge({ [StorageKeys.FORMULA_COPY_FORMAT]: format });
+          setFormulaCopyFormat(format);
+        },
+        (inline) => {
+          settingWrites.acknowledge({ [StorageKeys.FORMULA_COPY_ANKI_INLINE]: inline });
+          setAnkiInline(inline);
+        },
+      ),
+    [settingWrites],
+  );
   const [singleConvExportFormat, setSingleConvExportFormat] = useState<SingleConvExportFormat>(
     DEFAULT_SINGLE_CONV_EXPORT_FORMAT,
   );
@@ -725,7 +771,6 @@ export default function Popup() {
         [StorageKeys.TEXT_HIGHLIGHTS_ENABLED]: false,
         [StorageKeys.QUOTE_REPLY_ENABLED]: true,
         [StorageKeys.RESPONSE_COMPLETE_NOTIFICATION_ENABLED]: true,
-        gvFormulaCopyFormat: 'latex',
         [StorageKeys.MERMAID_ENABLED]: true,
         [StorageKeys.GENTLE_DARK_ENABLED]: false,
         [StorageKeys.HIDE_PROMPT_MANAGER]: false,
@@ -809,16 +854,6 @@ export default function Popup() {
         setQuoteReply(result[StorageKeys.QUOTE_REPLY_ENABLED] !== false);
         setResponseCompleteNotification(
           result[StorageKeys.RESPONSE_COMPLETE_NOTIFICATION_ENABLED] !== false,
-        );
-        const formula = result.gvFormulaCopyFormat;
-        setFormulaCopyFormat(
-          formula === 'unicodemath' ||
-            formula === 'no-dollar' ||
-            formula === 'desmos' ||
-            formula === 'notion' ||
-            formula === 'latex'
-            ? formula
-            : 'latex',
         );
         setMermaidEnabled(result[StorageKeys.MERMAID_ENABLED] !== false);
         setGentleDarkEnabled(result[StorageKeys.GENTLE_DARK_ENABLED] === true);
@@ -934,6 +969,7 @@ export default function Popup() {
         ['no-dollar', t('formulaCopyFormatNoDollar')],
         ['desmos', t('formulaCopyFormatDesmos')],
         ['notion', t('formulaCopyFormatNotion')],
+        ['anki', t('formulaCopyFormatAnki')],
       ] as const,
     [t],
   );
@@ -1270,6 +1306,34 @@ export default function Popup() {
                   StorageKeys.CHAT_WIDTH_ENABLED,
                   value,
                   chatWidthEnabled,
+                )
+              }
+            />
+            <WidthSlider
+              label={t('visualWidth')}
+              value={visualWidth}
+              min={VISUAL_WIDTH.min}
+              max={VISUAL_WIDTH.max}
+              step={1}
+              narrowLabel={t('chatWidthNarrow')}
+              wideLabel={t('chatWidthWide')}
+              onChange={setVisualWidth}
+              onChangeComplete={(value) =>
+                updateToggle(
+                  setVisualWidth,
+                  StorageKeys.VISUAL_WIDTH,
+                  value,
+                  visualWidthPercent(layoutSettings.current[StorageKeys.VISUAL_WIDTH]),
+                )
+              }
+              commitChangesOnly
+              enabled={visualWidthEnabled}
+              onToggle={(value) =>
+                updateToggle(
+                  setVisualWidthEnabled,
+                  StorageKeys.VISUAL_WIDTH_ENABLED,
+                  value,
+                  visualWidthEnabled,
                 )
               }
             />
@@ -1694,7 +1758,7 @@ export default function Popup() {
                   onChange={() => {
                     updateToggle(
                       setFormulaCopyFormat,
-                      'gvFormulaCopyFormat',
+                      StorageKeys.FORMULA_COPY_FORMAT,
                       value,
                       formulaCopyFormat,
                     );
@@ -1707,6 +1771,19 @@ export default function Popup() {
               </label>
             ))}
           </Group>
+          {formulaCopyFormat === 'anki' && (
+            <Group>
+              <ToggleRow
+                id="formula-copy-anki-inline"
+                title={t('formulaCopyAnkiInline')}
+                description={t('formulaCopyAnkiInlineHint')}
+                checked={ankiInline}
+                onChange={(value) =>
+                  updateToggle(setAnkiInline, StorageKeys.FORMULA_COPY_ANKI_INLINE, value, ankiInline)
+                }
+              />
+            </Group>
+          )}
           <Footnote>{t('formulaCopyFormatHint')}</Footnote>
         </Section>
 

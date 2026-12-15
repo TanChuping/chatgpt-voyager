@@ -10,6 +10,8 @@ export const BOOTSTRAP_SETTING_KEYS = [
   StorageKeys.GENTLE_DARK_ENABLED,
   StorageKeys.CHAT_WIDTH,
   StorageKeys.CHAT_WIDTH_ENABLED,
+  StorageKeys.VISUAL_WIDTH,
+  StorageKeys.VISUAL_WIDTH_ENABLED,
   StorageKeys.CHAT_FONT_SIZE_ENABLED,
   StorageKeys.CODE_FONT_SIZE_ENABLED,
   StorageKeys.LONG_CODE_BLOCK_COLLAPSE_ENABLED,
@@ -122,6 +124,18 @@ export function createLazyFeatureDefinitions(
         return {
           start: module.startChatWidthAdjuster,
           stop: module.stopChatWidthAdjuster,
+        };
+      },
+    },
+    {
+      id: 'visual-width',
+      initial: 'immediate',
+      isEnabled: (settings) => isTrue(settings, StorageKeys.VISUAL_WIDTH_ENABLED),
+      load: async () => {
+        const module = await import('../visualWidth/index');
+        return {
+          start: module.startVisualWidthAdjuster,
+          stop: module.stopVisualWidthAdjuster,
         };
       },
     },

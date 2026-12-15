@@ -23,12 +23,28 @@ describe('SettingsBackupService', () => {
       version: expect.any(String),
       data: expect.objectContaining({
         [StorageKeys.CHAT_WIDTH]: 88,
+        [StorageKeys.VISUAL_WIDTH]: 60,
+        [StorageKeys.VISUAL_WIDTH_ENABLED]: false,
         [StorageKeys.CHAT_FONT_SIZE]: 100,
         [StorageKeys.CODE_FONT_SIZE]: 100,
         [StorageKeys.PLAIN_TEXT_INPUT_ENABLED]: false,
       }),
     });
     expect(payload.data).not.toHaveProperty('unknownKey');
+  });
+
+  it('round-trips the visual cap separately and rejects pixel values or invalid switches', async () => {
+    const settings = { [K.VISUAL_WIDTH]: 48, [K.VISUAL_WIDTH_ENABLED]: true };
+    const storageArea = { get: vi.fn().mockResolvedValue(settings), set: vi.fn() };
+    const backup = await exportBackupableSyncSettings(storageArea);
+    expect(backup.data).toEqual(settings);
+    await restoreBackupableSyncSettings(backup.data, storageArea);
+    expect(storageArea.set).toHaveBeenCalledWith(settings);
+    for (const width of [29, 101, 960, '60', NaN]) {
+      const invalid = { [K.VISUAL_WIDTH]: width, [K.VISUAL_WIDTH_ENABLED]: 1 };
+      expect(await restoreBackupableSyncSettings(invalid, storageArea)).toEqual({});
+    }
+    expect(storageArea.set).toHaveBeenCalledTimes(1);
   });
 
   it('restores only whitelisted settings keys', async () => {

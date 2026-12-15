@@ -6,13 +6,21 @@ export function watchLayoutWidth(
   fallback: number,
   apply: (percent: number, enabled: boolean) => void,
 ): () => void {
+  return watchStoredWidth(widthKey, flagKey, (raw, flag) => {
+    apply(layoutWidthPercent(raw, fallback), layoutWidthEnabled(raw, flag, fallback));
+  });
+}
+
+/** Share the snapshot/change ordering, not the legacy pixel and switch inference. */
+export function watchStoredWidth(
+  widthKey: string,
+  flagKey: string,
+  apply: (width: unknown, flag: unknown) => void,
+): () => void {
   let active = true;
   let initialized = false;
   let stored: Record<string, unknown> = {};
-  const render = () => apply(
-    layoutWidthPercent(stored[widthKey], fallback),
-    layoutWidthEnabled(stored[widthKey], stored[flagKey], fallback),
-  );
+  const render = () => apply(stored[widthKey], stored[flagKey]);
   const changes = (entries: Record<string, chrome.storage.StorageChange>, area: string) => {
     if (!active || area !== 'sync' || (!entries[widthKey] && !entries[flagKey])) return;
     if (entries[widthKey]) stored[widthKey] = entries[widthKey].newValue;

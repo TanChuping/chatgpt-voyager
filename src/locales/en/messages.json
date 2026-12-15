@@ -380,6 +380,9 @@
   "chatWidth": {
     "message": "Chat width"
   },
+  "visualWidth": {
+    "message": "Max width for visuals"
+  },
   "chatWidthNarrow": {
     "message": "Narrow"
   },
@@ -478,6 +481,15 @@
   },
   "formulaCopyFormatNotion": {
     "message": "Notion ($$)"
+  },
+  "formulaCopyFormatAnki": {
+    "message": "Anki MathJax"
+  },
+  "formulaCopyAnkiInline": {
+    "message": "Convert all formulas to inline math"
+  },
+  "formulaCopyAnkiInlineHint": {
+    "message": "Only the delimiters change. Display equations stay in their own paragraphs."
   },
   "folder_search_placeholder": {
     "message": "Search folders and chats"

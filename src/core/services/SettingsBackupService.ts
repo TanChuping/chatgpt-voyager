@@ -1,6 +1,7 @@
-import { StorageKeys } from '@/core/types/common';
+import { isFormulaCopyFormat, StorageKeys } from '@/core/types/common';
 import type { ModifierKey, ShortcutAction } from '@/core/types/keyboardShortcut';
 import type { SettingsExportPayload } from '@/core/types/sync';
+import { VISUAL_WIDTH, isVisualWidth } from '@/core/utils/layoutWidth';
 import { EXTENSION_VERSION } from '@/core/utils/version';
 import {
   isReservedExtensionApiDomain,
@@ -61,6 +62,8 @@ export const BACKUPABLE_SYNC_SETTINGS_DEFAULTS: Record<string, unknown> = {
   [StorageKeys.TIMELINE_SHORTCUTS]: DEFAULT_TIMELINE_SHORTCUTS,
   [StorageKeys.CHAT_WIDTH]: 70,
   [StorageKeys.CHAT_WIDTH_ENABLED]: false,
+  [StorageKeys.VISUAL_WIDTH]: VISUAL_WIDTH.defaultValue,
+  [StorageKeys.VISUAL_WIDTH_ENABLED]: false,
   [StorageKeys.CHAT_FONT_SIZE]: 100,
   [StorageKeys.CHAT_FONT_SIZE_ENABLED]: false,
   [StorageKeys.CODE_FONT_SIZE]: 100,
@@ -84,6 +87,7 @@ export const BACKUPABLE_SYNC_SETTINGS_DEFAULTS: Record<string, unknown> = {
   [StorageKeys.PROMPT_VIEW_MODE]: 'compact',
   [StorageKeys.LANGUAGE]: null,
   [StorageKeys.FORMULA_COPY_FORMAT]: 'latex',
+  [StorageKeys.FORMULA_COPY_ANKI_INLINE]: false,
   [StorageKeys.HIDE_PROMPT_MANAGER]: false,
   [StorageKeys.MERMAID_ENABLED]: true,
   [StorageKeys.QUOTE_REPLY_ENABLED]: true,
@@ -233,6 +237,8 @@ const SETTING_VALIDATORS: Readonly<Record<string, (value: unknown) => boolean>> 
   [StorageKeys.TIMELINE_SHORTCUTS]: isValidTimelineShortcuts,
   [StorageKeys.CHAT_WIDTH]: (v) => isNumberInRange(v, 30, 2400),
   [StorageKeys.CHAT_WIDTH_ENABLED]: isBoolean,
+  [StorageKeys.VISUAL_WIDTH]: isVisualWidth,
+  [StorageKeys.VISUAL_WIDTH_ENABLED]: isBoolean,
   [StorageKeys.CHAT_FONT_SIZE]: (v) => isNumberInRange(v, 80, 150),
   [StorageKeys.CHAT_FONT_SIZE_ENABLED]: isBoolean,
   [StorageKeys.CODE_FONT_SIZE]: (v) => isNumberInRange(v, 80, 150),
@@ -256,8 +262,8 @@ const SETTING_VALIDATORS: Readonly<Record<string, (value: unknown) => boolean>> 
   [StorageKeys.PROMPT_VIEW_MODE]: (v) => v === 'compact' || v === 'comfortable',
   [StorageKeys.LANGUAGE]: (v) =>
     v === null || (typeof v === 'string' && (APP_LANGUAGES as readonly string[]).includes(v)),
-  [StorageKeys.FORMULA_COPY_FORMAT]: (v) =>
-    v === 'latex' || v === 'unicodemath' || v === 'no-dollar' || v === 'notion' || v === 'desmos',
+  [StorageKeys.FORMULA_COPY_FORMAT]: isFormulaCopyFormat,
+  [StorageKeys.FORMULA_COPY_ANKI_INLINE]: isBoolean,
   [StorageKeys.HIDE_PROMPT_MANAGER]: isBoolean,
   [StorageKeys.MERMAID_ENABLED]: isBoolean,
   [StorageKeys.QUOTE_REPLY_ENABLED]: isBoolean,

@@ -346,6 +346,12 @@ export function installClipboardLatexFix(): () => void {
   w[FLAG] = true;
 
   let intent: { root: Element; route: string; createdAt: number } | null = null;
+  // A cancelled button click may have left one unused write. Expire it
+  // before any document capture listener (including single-formula copy)
+  // can write. Still arm new intents only on the original document path.
+  const clearIntent = (): void => {
+    intent = null;
+  };
   const captureCopy = (event: Event): void => {
     intent = null;
     try {
@@ -354,6 +360,7 @@ export function installClipboardLatexFix(): () => void {
       if (root) intent = { root, route: location.pathname + location.search, createdAt: Date.now() };
     } catch { /* Leave every unrecognised native interaction unchanged. */ }
   };
+  window.addEventListener('click', clearIntent, true);
   document.addEventListener('click', captureCopy, true);
   const takeSources = (): string[] => {
     const current = intent;
@@ -401,6 +408,7 @@ export function installClipboardLatexFix(): () => void {
   }
   return () => {
     intent = null;
+    window.removeEventListener('click', clearIntent, true);
     document.removeEventListener('click', captureCopy, true);
     restore.forEach((release) => release());
     delete w[FLAG];

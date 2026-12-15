@@ -380,6 +380,9 @@
   "chatWidth": {
     "message": "对话宽度"
   },
+  "visualWidth": {
+    "message": "可视化组件最大宽度"
+  },
   "chatWidthNarrow": {
     "message": "窄"
   },
@@ -478,6 +481,15 @@
   },
   "formulaCopyFormatNotion": {
     "message": "Notion ($$)"
+  },
+  "formulaCopyFormatAnki": {
+    "message": "Anki MathJax"
+  },
+  "formulaCopyAnkiInline": {
+    "message": "全部转为行内公式"
+  },
+  "formulaCopyAnkiInlineHint": {
+    "message": "只更换公式分隔符，独立公式仍保留在原段落。"
   },
   "folder_search_placeholder": {
     "message": "搜索文件夹和对话"

@@ -279,6 +279,49 @@ describe('real Popup events -> real setting queue -> synthetic storage transport
     expect(transport.writes).toHaveLength(1);
   });
 
+  it('keeps the visual cap independent, opt-in and persistent across Popup mounts', async () => {
+    const key = StorageKeys.VISUAL_WIDTH;
+    const flag = StorageKeys.VISUAL_WIDTH_ENABLED;
+    transport.sync[StorageKeys.CHAT_WIDTH] = 90;
+    transport.sync[StorageKeys.EDIT_INPUT_WIDTH] = 960;
+    const controls = () => {
+      const label = Array.from(container.querySelectorAll('label')).find(
+        (el) => el.textContent === message('en', 'visualWidth'),
+      )!;
+      const row = label.closest('.gv-row')!;
+      return {
+        toggle: row.querySelector<HTMLInputElement>('input[type=checkbox]')!,
+        slider: row.querySelector<HTMLInputElement>('input[type=range]')!,
+      };
+    };
+    await mount();
+    const { toggle, slider } = controls();
+    expect(toggle.checked).toBe(false);
+    expect(slider.value).toBe('60');
+    expect(transport.writes).toHaveLength(0);
+    await act(async () => { toggle.click(); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '53');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      slider.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    await unmount();
+    await mount();
+    expect(controls().toggle.checked).toBe(true);
+    expect(controls().slider.value).toBe('53');
+    await act(async () => { controls().toggle.click(); });
+    expect(transport.writes.map((write) => write.values)).toEqual([
+      { [flag]: true }, { [key]: 53 }, { [flag]: false },
+    ]);
+    expect(transport.sync[key]).toBe(53);
+    await act(async () => {
+      transport.sync[key] = 44;
+      for (const notify of transport.listeners) notify({ [key]: { newValue: 44 } }, 'sync');
+    });
+    expect(controls().slider.value).toBe('44');
+    expect(controls().toggle.checked).toBe(false);
+  });
+
   it('updates the visible width on external sync and keeps percentage units on keyboard edits', async () => {
     const key = StorageKeys.CHAT_WIDTH;
     const flag = StorageKeys.CHAT_WIDTH_ENABLED;

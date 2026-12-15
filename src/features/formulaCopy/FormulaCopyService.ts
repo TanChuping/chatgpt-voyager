@@ -5,19 +5,16 @@ import { getTranslationSync } from '@/utils/i18n';
  * Uses enterprise patterns: Singleton, Service Layer, Event Delegation
  */
 import temml from 'temml';
-import browser from 'webextension-polyfill';
 
 import { logger } from '@/core';
-import { StorageKeys } from '@/core/types/common';
-import type { ILogger } from '@/core/types/common';
+import type { FormulaCopyFormat, ILogger } from '@/core/types/common';
 import { containsMath, recoverMathSource, replaceMathWithLatex } from '@/core/utils/latexFromDom';
 
+import { ankiFormula, ankiMathRoot, ankiSelection } from './anki';
 import { toDesmosLatex } from './desmosLatex';
+import { watchFormulaCopySettings } from './settings';
 
-/**
- * Formula copy format options
- */
-export type FormulaCopyFormat = 'latex' | 'unicodemath' | 'no-dollar' | 'notion' | 'desmos';
+export type { FormulaCopyFormat } from '@/core/types/common';
 
 /**
  * Configuration for the formula copy service
@@ -38,26 +35,11 @@ export class FormulaCopyService {
   private static readonly MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
   private readonly logger: ILogger;
   private readonly config: Required<Omit<FormulaCopyConfig, 'format'>>;
-  private currentFormat: FormulaCopyFormat = 'latex';
-
-  // Storage change listener, extracted so it can be removed on destroy
-  private readonly handleStorageChange: Parameters<
-    typeof browser.storage.onChanged.addListener
-  >[0] = (changes, areaName) => {
-    if (areaName === 'sync' && changes[StorageKeys.FORMULA_COPY_FORMAT]) {
-      const newFormat = changes[StorageKeys.FORMULA_COPY_FORMAT].newValue as FormulaCopyFormat;
-      if (
-        newFormat === 'latex' ||
-        newFormat === 'unicodemath' ||
-        newFormat === 'no-dollar' ||
-        newFormat === 'desmos' ||
-        newFormat === 'notion'
-      ) {
-        this.currentFormat = newFormat;
-        this.logger.debug('Formula format changed', { format: newFormat });
-      }
-    }
-  };
+  private readonly defaultFormat: FormulaCopyFormat;
+  private currentFormat: FormulaCopyFormat;
+  private ankiInline = false;
+  private stopWatching?: () => void;
+  private pendingAnkiCopy: { text: string; html: string } | null = null;
 
   private isInitialized = false;
   private copyToast: HTMLDivElement | null = null;
@@ -69,8 +51,8 @@ export class FormulaCopyService {
       toastOffsetY: config.toastOffsetY ?? 40,
       maxTraversalDepth: config.maxTraversalDepth ?? 10,
     };
-    this.currentFormat = config.format ?? 'latex';
-    this.loadFormatPreference();
+    this.defaultFormat = config.format ?? 'latex';
+    this.currentFormat = this.defaultFormat;
   }
 
   /**
@@ -84,35 +66,6 @@ export class FormulaCopyService {
   }
 
   /**
-   * Load i18n messages for toast notifications
-   */
-
-  /**
-   * Load format preference from storage
-   */
-  private async loadFormatPreference(): Promise<void> {
-    try {
-      const result = await browser.storage.sync.get(StorageKeys.FORMULA_COPY_FORMAT);
-      const format = result[StorageKeys.FORMULA_COPY_FORMAT] as FormulaCopyFormat | undefined;
-      if (
-        format === 'latex' ||
-        format === 'unicodemath' ||
-        format === 'no-dollar' ||
-        format === 'desmos' ||
-        format === 'notion'
-      ) {
-        this.currentFormat = format;
-        this.logger.debug('Loaded formula format preference', { format });
-      }
-    } catch (error) {
-      this.logger.warn('Failed to load format preference, using default', { error });
-    }
-
-    // Listen for format changes
-    browser.storage.onChanged.addListener(this.handleStorageChange);
-  }
-
-  /**
    * Initialize the formula copy feature
    */
   public initialize(): void {
@@ -121,7 +74,22 @@ export class FormulaCopyService {
       return;
     }
 
+    this.currentFormat = this.defaultFormat;
+    this.ankiInline = false;
+    this.stopWatching = watchFormulaCopySettings(
+      (format) => {
+        this.currentFormat = format;
+      },
+      (inline) => {
+        this.ankiInline = inline;
+      },
+      this.defaultFormat,
+    );
+
     document.addEventListener('click', this.handleClick, true);
+    // Take Anki selections before any document-level page copy handlers.
+    // The other formats keep their existing document listener and priority.
+    window.addEventListener('copy', this.handleAnkiCopy, true);
     // Selection-copy fix: a plain Ctrl+C / right-click-Copy over rendered math
     // serialises to mangled glyphs because the browser walks the KaTeX DOM
     // instead of the source annotation. We rewrite the clipboard with clean
@@ -135,12 +103,12 @@ export class FormulaCopyService {
    * Clean up the service (for extension unloading)
    */
   public destroy(): void {
-    // Always detach storage change listener
     try {
-      browser.storage.onChanged.removeListener(this.handleStorageChange);
+      this.stopWatching?.();
     } catch (error) {
       this.logger.warn('Failed to remove storage change listener', { error });
     }
+    this.stopWatching = undefined;
 
     if (!this.isInitialized) {
       this.logger.warn('Service not initialized, cannot destroy');
@@ -148,6 +116,7 @@ export class FormulaCopyService {
     }
 
     document.removeEventListener('click', this.handleClick, true);
+    window.removeEventListener('copy', this.handleAnkiCopy, true);
     document.removeEventListener('copy', this.handleCopy, true);
     this.removeCopyToast();
     this.isInitialized = false;
@@ -159,6 +128,15 @@ export class FormulaCopyService {
    */
   private handleClick = (event: MouseEvent): void => {
     const target = event.target as HTMLElement;
+    if (this.currentFormat === 'anki') {
+      const root = ankiMathRoot(target);
+      if (!root) return;
+      const formula = ankiFormula(root, this.ankiInline);
+      if (!formula) return;
+      void this.copyFormula(formula.text, formula.html, event.clientX, event.clientY);
+      event.stopPropagation();
+      return;
+    }
     const mathElement = this.findMathElement(target);
 
     if (!mathElement) {
@@ -180,6 +158,24 @@ export class FormulaCopyService {
     event.stopPropagation();
   };
 
+  private handleAnkiCopy = (event: ClipboardEvent): void => {
+    if (!event.clipboardData) return;
+    let payload = this.pendingAnkiCopy;
+    if (!payload) {
+      if (this.currentFormat !== 'anki') return;
+      if (event.target instanceof Element && event.target.closest('textarea, input')) return;
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || !selection.rangeCount) return;
+      payload = ankiSelection(selection, this.ankiInline);
+    }
+    if (!payload) return;
+
+    event.clipboardData.setData('text/plain', payload.text);
+    event.clipboardData.setData('text/html', payload.html);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+
   /**
    * Rewrite a selection copy so rendered math comes out as clean LaTeX.
    *
@@ -190,7 +186,7 @@ export class FormulaCopyService {
    * event entirely; that path is handled separately in the page world.)
    */
   private handleCopy = (event: ClipboardEvent): void => {
-    if (!event.clipboardData) return;
+    if (this.currentFormat === 'anki' || !event.clipboardData) return;
 
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
@@ -300,6 +296,7 @@ export class FormulaCopyService {
    * Copy text to clipboard using modern API with fallback
    */
   private async copyToClipboard(text: string, html?: string): Promise<boolean> {
+    const ankiHtml = this.currentFormat === 'anki' ? html : undefined;
     // Try modern Clipboard API first (supports MIME types)
     if (navigator.clipboard?.write) {
       const items: Record<string, Blob> = {
@@ -308,7 +305,7 @@ export class FormulaCopyService {
 
       if (html) {
         items['text/html'] = new Blob([html], { type: 'text/html' });
-        if (html.includes(`xmlns:mml="${FormulaCopyService.MATHML_NS}"`)) {
+        if (this.currentFormat === 'unicodemath') {
           items['application/mathml+xml'] = new Blob([text], { type: 'application/mathml+xml' });
         }
       }
@@ -317,6 +314,7 @@ export class FormulaCopyService {
         await navigator.clipboard.write([new ClipboardItem(items)]);
         return true;
       } catch (error) {
+        if (ankiHtml) return this.copyAnkiFallback(text, ankiHtml);
         if (this.isMathMLClipboardUnsupported(error)) {
           return this.copyToClipboardLegacy(text);
         }
@@ -325,6 +323,8 @@ export class FormulaCopyService {
         return this.copyToClipboardLegacy(text);
       }
     }
+
+    if (ankiHtml) return this.copyAnkiFallback(text, ankiHtml);
 
     // Fallback: If only writeText is available (no MIME support)
     if (navigator.clipboard?.writeText && !html) {
@@ -341,12 +341,28 @@ export class FormulaCopyService {
     return this.copyToClipboardLegacy(text);
   }
 
+  private async copyAnkiFallback(text: string, html: string): Promise<boolean> {
+    // execCommand dispatches a synchronous copy event. Supply both MIME
+    // types there, rather than re-reading the textarea as a page selection.
+    if (typeof document.execCommand === 'function') {
+      this.pendingAnkiCopy = { text, html };
+      try {
+        if (this.copyToClipboardLegacy(text)) return true;
+      } finally {
+        this.pendingAnkiCopy = null;
+      }
+    }
+    if (!navigator.clipboard?.writeText) return false;
+    await navigator.clipboard.writeText(text);
+    return true;
+  }
+
   /**
    * Legacy clipboard copy method using execCommand
    */
   private copyToClipboardLegacy(text: string): boolean {
+    const textarea = document.createElement('textarea');
     try {
-      const textarea = document.createElement('textarea');
       textarea.value = text;
       textarea.style.position = 'fixed';
       textarea.style.opacity = '0';
@@ -355,13 +371,12 @@ export class FormulaCopyService {
       document.body.appendChild(textarea);
       textarea.select();
 
-      const success = document.execCommand('copy');
-      document.body.removeChild(textarea);
-
-      return success;
+      return document.execCommand('copy');
     } catch (error) {
       this.logger.error('Legacy clipboard copy failed', { error });
       return false;
+    } finally {
+      textarea.remove();
     }
   }
 

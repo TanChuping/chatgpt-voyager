@@ -1,6 +1,17 @@
 /** The historical pixel-to-percent projection uses the same fixed reference in every window. */
 const LEGACY_BASELINE_PX = 1200;
 
+// Visuals have no legacy pixel values or implied opt-in.
+export const VISUAL_WIDTH = { min: 30, max: 100, defaultValue: 60 };
+
+export function isVisualWidth(value: unknown): value is number {
+  return typeof value === 'number' && value >= VISUAL_WIDTH.min && value <= VISUAL_WIDTH.max;
+}
+
+export function visualWidthPercent(value: unknown): number {
+  return isVisualWidth(value) ? Math.round(value) : VISUAL_WIDTH.defaultValue;
+}
+
 export function layoutWidthPercent(raw: unknown, fallback: number): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
   const percent = raw > 100 ? (raw / LEGACY_BASELINE_PX) * 100 : raw;

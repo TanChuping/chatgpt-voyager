@@ -380,6 +380,9 @@
   "chatWidth": {
     "message": "チャットの幅"
   },
+  "visualWidth": {
+    "message": "ビジュアル要素の最大幅"
+  },
   "chatWidthNarrow": {
     "message": "狭い"
   },
@@ -478,6 +481,15 @@
   },
   "formulaCopyFormatNotion": {
     "message": "Notion ($$)"
+  },
+  "formulaCopyFormatAnki": {
+    "message": "Anki MathJax"
+  },
+  "formulaCopyAnkiInline": {
+    "message": "すべての数式をインライン形式に変換"
+  },
+  "formulaCopyAnkiInlineHint": {
+    "message": "区切り記号だけを変更し、別行立ての数式は元の段落に残します。"
   },
   "folder_search_placeholder": {
     "message": "フォルダーとチャットを検索"
